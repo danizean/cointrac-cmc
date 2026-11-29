@@ -130,6 +130,7 @@ export interface MarketOverviewData {
   fear_greed_value: number | null;
   fear_greed_classification: string | null;
   top50_breadth_positive_pct: number | null;
+  historical_context_skew_hours?: number | null;
   btc: QuoteBrief | null;
   eth: QuoteBrief | null;
   sol: QuoteBrief | null;
@@ -162,14 +163,23 @@ export interface MoverRow {
   percent_change_30d?: number | null;
   percent_change_60d?: number | null;
   rs_vs_btc_7d: number | null;
+  rs_vs_btc_7d_arithmetic_pp?: number | null;
+  rs_vs_btc_7d_geometric_pct?: number | null;
   composite_momentum_score: number | null;
   timeframes_available?: number | null;
+  momentum_weight_coverage?: number | null;
+  momentum_missing_timeframes?: string[];
+  momentum_effective_weights?: Record<string, number>;
+  low_liquidity_flagged?: boolean;
+  liquidity_warning?: string | null;
   multi_horizon_risk?: MultiHorizonRisk | null;
 }
 
 export interface ScanMoversData {
   quote_currency: string;
   rank_by: RankBy;
+  benchmark_btc_change_7d_pct?: number | null;
+  benchmark_timestamp?: string | null;
   movers: MoverRow[];
 }
 
@@ -188,6 +198,7 @@ export interface AssetComparison {
   volume_to_mcap: number | null;
   fdv_to_mcap_ratio: number | null;
   circulating_supply_pct: number | null;
+  circulating_vs_total_supply_pct?: number | null;
   percent_change_24h: number | null;
   percent_change_7d: number | null;
   percent_change_30d: number | null;
@@ -195,8 +206,13 @@ export interface AssetComparison {
   rs_vs_btc_24h: number | null;
   rs_vs_btc_7d: number | null;
   rs_vs_btc_30d: number | null;
+  rs_vs_btc_7d_arithmetic_pp?: number | null;
+  rs_vs_btc_7d_geometric_pct?: number | null;
   composite_momentum_score: number | null;
   timeframes_available?: number | null;
+  momentum_weight_coverage?: number | null;
+  momentum_missing_timeframes?: string[];
+  momentum_effective_weights?: Record<string, number>;
   annualized_volatility: number | null;
   max_drawdown: number | null;
 }
@@ -227,6 +243,7 @@ export interface AnalyzeAssetData {
   total_supply: number | null;
   max_supply: number | null;
   circulating_supply_pct: number | null;
+  circulating_vs_total_supply_pct?: number | null;
   tags: string[];
   percent_change_24h: number | null;
   percent_change_7d: number | null;
@@ -235,8 +252,15 @@ export interface AnalyzeAssetData {
   rs_vs_btc_24h: number | null;
   rs_vs_btc_7d: number | null;
   rs_vs_btc_30d: number | null;
+  rs_vs_btc_7d_arithmetic_pp?: number | null;
+  rs_vs_btc_7d_geometric_pct?: number | null;
+  benchmark_btc_change_7d_pct?: number | null;
+  benchmark_timestamp?: string | null;
   composite_momentum_score?: number | null;
   timeframes_available?: number | null;
+  momentum_weight_coverage?: number | null;
+  momentum_missing_timeframes?: string[];
+  momentum_effective_weights?: Record<string, number>;
   annualized_volatility: number | null;
   max_drawdown: number | null;
   price_performance: PricePerformance[];
@@ -259,14 +283,22 @@ export interface MomentumRow {
   rs_vs_btc_24h: number | null;
   rs_vs_btc_7d: number | null;
   rs_vs_btc_30d: number | null;
+  rs_vs_btc_7d_arithmetic_pp?: number | null;
+  rs_vs_btc_7d_geometric_pct?: number | null;
   composite_momentum_score: number | null;
   timeframes_available?: number | null;
+  momentum_weight_coverage?: number | null;
+  momentum_missing_timeframes?: string[];
+  momentum_effective_weights?: Record<string, number>;
   acceleration_7d_vs_30d: number | null;
   daily_rate_spread_7d_vs_30d_pct?: number | null;
+  compound_daily_rate_spread_7d_vs_30d_pct?: number | null;
 }
 
 export interface AnalyzeMomentumData {
   quote_currency: string;
+  benchmark_btc_change_7d_pct?: number | null;
+  benchmark_timestamp?: string | null;
   assets: MomentumRow[];
 }
 
@@ -283,6 +315,9 @@ export interface AnomalyHit {
   z_score: number | null;
   modified_z_score: number | null;
   direction?: AnomalyDirection | null;
+  statistical_classification?: string | null;
+  market_quality?: "TRUSTED_LIQUIDITY" | "LOW_LIQUIDITY_THIN_BOOK" | "UNKNOWN_LIQUIDITY" | null;
+  liquidity_flagged?: boolean | null;
 }
 
 export interface BtcDivergence {
@@ -291,6 +326,9 @@ export interface BtcDivergence {
   asset_change_24h_pct: number | null;
   btc_change_24h_pct: number | null;
   divergence_pct: number | null;
+  divergence_type?: string | null;
+  market_quality?: "TRUSTED_LIQUIDITY" | "LOW_LIQUIDITY_THIN_BOOK" | "UNKNOWN_LIQUIDITY" | null;
+  liquidity_flagged?: boolean | null;
 }
 
 export interface DetectAnomaliesData {
@@ -309,6 +347,7 @@ export interface MarketRegimeData {
   btc_outperforming_median_alt: boolean | null;
   signal_conflict?: boolean;
   confidence?: RegimeConfidence | null;
+  historical_context_skew_hours?: number | null;
   dominant_signals?: string[];
   conflicting_signals?: string[];
   rationale: string[];
@@ -401,6 +440,9 @@ export interface DerivativePairObservation {
   index_basis: number | null;
   outlier_detected: boolean | null;
   exclusions: string[];
+  cmc_source_exclusions?: string[];
+  local_exclusions?: string[];
+  included_in_open_interest?: boolean | null;
   last_updated: string | null;
 }
 
@@ -451,11 +493,30 @@ export interface DerivativesAnalysisData {
   mode: "derivatives" | "spot_stress_proxy";
   funding_rate: number | null;
   open_interest: number | null;
+  raw_source_open_interest?: number | null;
+  sampled_open_interest?: number | null;
+  clean_open_interest?: number | null;
+  cmc_excluded_venue_open_interest?: number | null;
+  cmc_excluded_venue_oi_share_pct?: number | null;
+  locally_excluded_open_interest?: number | null;
+  cmc_outlier_excluded_open_interest?: number | null;
   liquidations_24h: number | null;
   market_pair_count: number | null;
   sampled_pair_count?: number | null;
   open_interest_pairs_included?: number | null;
+  included_pair_count?: number | null;
+  clean_oi_pair_count?: number | null;
+  cmc_excluded_venue_pair_count?: number | null;
+  locally_excluded_pair_count?: number | null;
+  cmc_outlier_excluded_pair_count?: number | null;
+  excluded_pair_count?: number | null;
   outlier_pairs_excluded?: number | null;
+  earliest_pair_timestamp?: string | null;
+  latest_pair_timestamp?: string | null;
+  pair_timestamp_spread_seconds?: number | null;
+  venues_timestamp?: string | null;
+  venues_vs_pairs_skew_minutes?: number | null;
+  timestamp_warning?: string | null;
   market_pairs?: DerivativePairObservation[];
   market_wide_liquidations?: MarketWideLiquidationsContext | null;
   derivatives_venues?: DerivativesVenuesContext | null;

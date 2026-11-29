@@ -1,13 +1,23 @@
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 import numpy as np
 import pandas as pd
 
 MOMENTUM_WEIGHTS = {"24h": 0.15, "7d": 0.35, "30d": 0.30, "60d": 0.20}
+MOMENTUM_SIGMOID_SCALE_PCT = 10.0
+MOMENTUM_FORMULA_SPEC: dict[str, object] = {
+    "weights": MOMENTUM_WEIGHTS,
+    "transform": "weighted_average(sigmoid(return_pct / sigmoid_scale_pct)) * 100.0",
+    "sigmoid_scale_pct": MOMENTUM_SIGMOID_SCALE_PCT,
+    "scale_range": [0.0, 100.0],
+    "missing_horizon_policy": "renormalize_over_non_null_timeframes",
+    "clipping": "none",
+}
 MIN_OBSERVATIONS = 5
-METRICS_METHODOLOGY_VERSION = "cointrac_metrics_v1.1"
+METRICS_METHODOLOGY_VERSION = "cointrac_metrics_v1.2"
 
 
 def utc_daily_close(observations: Sequence[tuple[datetime, float]]) -> pd.Series:
@@ -111,12 +121,41 @@ def circulating_supply_pct(
     return 100.0 * circulating_supply / max_supply
 
 
+def circulating_vs_total_supply_pct(
+    circulating_supply: float | None,
+    total_supply: float | None,
+) -> float | None:
+    """Circulating supply as percentage of total_supply (when total_supply > 0)."""
+    if not _positive(total_supply) or circulating_supply is None:
+        return None
+    if not math.isfinite(circulating_supply) or circulating_supply < 0:
+        return None
+    return 100.0 * circulating_supply / total_supply
+
+
 def relative_strength(asset_change: float | None, benchmark_change: float | None) -> float | None:
+    """Arithmetic relative strength spread vs benchmark in percentage points (asset - benchmark)."""
     if asset_change is None or benchmark_change is None:
         return None
     if not math.isfinite(asset_change) or not math.isfinite(benchmark_change):
         return None
     return asset_change - benchmark_change
+
+
+def geometric_relative_strength(
+    asset_change: float | None,
+    benchmark_change: float | None,
+) -> float | None:
+    """Geometric relative strength excess return in percent: ((1+r_a)/(1+r_b) - 1) * 100."""
+    if asset_change is None or benchmark_change is None:
+        return None
+    if not math.isfinite(asset_change) or not math.isfinite(benchmark_change):
+        return None
+    num = 1.0 + (asset_change / 100.0)
+    denom = 1.0 + (benchmark_change / 100.0)
+    if num <= 0.0 or denom <= 0.0:
+        return None
+    return ((num / denom) - 1.0) * 100.0
 
 
 def acceleration_7d_vs_30d(change_7d: float | None, change_30d: float | None) -> float | None:
@@ -136,6 +175,26 @@ def daily_rate_spread_7d_vs_30d(
     return (change_7d / 7.0) - (change_30d / 30.0)
 
 
+def compound_daily_rate_spread_7d_vs_30d(
+    change_7d: float | None,
+    change_30d: float | None,
+) -> float | None:
+    """Compound geometric daily rate spread: ((1+r7)^(1/7)-1 - ((1+r30)^(1/30)-1)) * 100."""
+    if change_7d is None or change_30d is None:
+        return None
+    if not math.isfinite(change_7d) or not math.isfinite(change_30d):
+        return None
+    gross_7d = 1.0 + (change_7d / 100.0)
+    gross_30d = 1.0 + (change_30d / 100.0)
+    if gross_7d <= 0.0 or gross_30d <= 0.0:
+        return None
+    rate_7d = (gross_7d ** (1.0 / 7.0) - 1.0) * 100.0
+    rate_30d = (gross_30d ** (1.0 / 30.0) - 1.0) * 100.0
+    if not math.isfinite(rate_7d) or not math.isfinite(rate_30d):
+        return None
+    return rate_7d - rate_30d
+
+
 def count_available_timeframes(changes: Mapping[str, float | None]) -> int:
     return sum(
         1
@@ -151,11 +210,56 @@ def sigmoid_momentum_score(changes: Mapping[str, float | None]) -> float | None:
         value = changes.get(key)
         if value is None or not math.isfinite(value):
             continue
-        weighted += factor * _sigmoid(value / 10.0)
+        weighted += factor * _sigmoid(value / MOMENTUM_SIGMOID_SCALE_PCT)
         weight += factor
     if weight == 0:
         return None
     return weighted / weight * 100.0
+
+
+@dataclass(frozen=True)
+class MomentumEvaluation:
+    score: float | None
+    timeframes_available: int
+    weight_coverage: float
+    missing_timeframes: tuple[str, ...]
+    effective_weights: dict[str, float]
+
+
+def evaluate_momentum_with_coverage(changes: Mapping[str, float | None]) -> MomentumEvaluation:
+    """Compute composite momentum score alongside exact weight coverage and renormalized weights."""
+    weighted = 0.0
+    weight = 0.0
+    available = 0
+    missing: list[str] = []
+    present_weights: dict[str, float] = {}
+    total_base = sum(MOMENTUM_WEIGHTS.values())
+    for key, factor in MOMENTUM_WEIGHTS.items():
+        value = changes.get(key)
+        if value is None or not math.isfinite(value):
+            missing.append(key)
+            continue
+        available += 1
+        present_weights[key] = factor
+        weighted += factor * _sigmoid(value / MOMENTUM_SIGMOID_SCALE_PCT)
+        weight += factor
+    if weight == 0.0:
+        return MomentumEvaluation(
+            score=None,
+            timeframes_available=0,
+            weight_coverage=0.0,
+            missing_timeframes=tuple(missing),
+            effective_weights={},
+        )
+    effective = {k: round(v / weight, 6) for k, v in present_weights.items()}
+    coverage = round(weight / total_base, 6) if total_base > 0 else 0.0
+    return MomentumEvaluation(
+        score=weighted / weight * 100.0,
+        timeframes_available=available,
+        weight_coverage=coverage,
+        missing_timeframes=tuple(missing),
+        effective_weights=effective,
+    )
 
 
 def composite_momentum_score(changes: Mapping[str, float | None]) -> tuple[float | None, int]:

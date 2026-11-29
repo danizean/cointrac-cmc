@@ -12,6 +12,30 @@ MAX_PLAUSIBLE_7D_CHANGE_PCT = 5000.0
 LARGE_CAP_VOLUME_CHECK_USD = 1_000_000.0
 MIN_CAP_WEIGHT_VOLUME_USD = 1_000.0
 
+SECTOR_SIGNAL_RULES: dict[str, object] = {
+    "min_constituents": MIN_SECTOR_CONSTITUENTS,
+    "aligned_precedence": [
+        "excess_24h < 0 and excess_7d < 0 -> LAGGING",
+        "excess_7d >= 0 and excess_24h < 0 -> WEAKENING",
+        "median_7d <= 0 and median_24h > 0 and excess_24h > 0 -> GAINING_MOMENTUM",
+        "median_7d <= 0 and median_24h > 0 and excess_24h <= 0 -> NEUTRAL",
+    ],
+    "absolute_fallback_rules": [
+        "median_7d > 0 and median_24h > 0 and breadth >= 55 -> LEADING",
+        "median_24h > median_7d and median_24h > 0 -> GAINING_MOMENTUM",
+        "median_7d > 0 and median_24h < 0 -> WEAKENING",
+        "median_7d <= 0 and median_24h <= 0 -> LAGGING",
+        "median_7d > 0 and median_24h > 0 -> NEUTRAL",
+    ],
+}
+
+CAP_WEIGHT_OUTLIER_RULES: dict[str, float] = {
+    "max_plausible_24h_change_pct": MAX_PLAUSIBLE_24H_CHANGE_PCT,
+    "max_plausible_7d_change_pct": MAX_PLAUSIBLE_7D_CHANGE_PCT,
+    "large_cap_volume_check_usd": LARGE_CAP_VOLUME_CHECK_USD,
+    "min_cap_weight_volume_usd": MIN_CAP_WEIGHT_VOLUME_USD,
+}
+
 
 @dataclass(frozen=True)
 class MarketReturnBenchmark:

@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import inspect
+import math
 import secrets
 import time
 from collections.abc import Callable
@@ -14,7 +15,13 @@ import pandas as pd
 from app.adapters.cache import freshness_for_age
 from app.adapters.cmc_client import CMCClient, CMCEndpointUnavailableError, FetchMeta
 from app.adapters.normalizer import (
+    DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS,
+    DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES,
+    DEFAULT_MAX_INDEX_BASIS_ABS,
+    DEFAULT_MAX_PRICE_DEVIATION_PCT,
+    DEFAULT_MIN_COMPARABILITY_GROUP_SIZE,
     SymbolResolution,
+    _parse_time,
     as_float,
     choose_ids,
     fear_greed,
@@ -35,8 +42,10 @@ from app.adapters.normalizer import (
 from app.core.config import get_settings
 from app.quant.anomalies import (
     ANOMALY_METHODOLOGY_VERSION,
+    DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
+    DEFAULT_SAME_DIRECTION_TAIL_THRESHOLD_PCT,
     MIN_ANOMALY_SAMPLE,
-    btc_divergence,
+    classify_btc_divergence,
     classify_volume_anomaly_direction,
     log_volume_to_mcap,
     modified_zscores,
@@ -45,13 +54,17 @@ from app.quant.anomalies import (
 from app.quant.metrics import (
     METRICS_METHODOLOGY_VERSION,
     MIN_OBSERVATIONS,
+    MOMENTUM_FORMULA_SPEC,
     MOMENTUM_WEIGHTS,
     annualized_volatility,
     beta,
     circulating_supply_pct,
-    composite_momentum_score,
+    circulating_vs_total_supply_pct,
+    compound_daily_rate_spread_7d_vs_30d,
     daily_rate_spread_7d_vs_30d,
+    evaluate_momentum_with_coverage,
     fdv_to_mcap_ratio,
+    geometric_relative_strength,
     log_returns,
     maximum_drawdown,
     pearson_correlation,
@@ -60,8 +73,15 @@ from app.quant.metrics import (
     utc_daily_close,
     volume_to_mcap,
 )
-from app.quant.regime import REGIME_RULES_VERSION, REGIME_THRESHOLDS, classify_regime
+from app.quant.regime import (
+    DEFAULT_MAX_HISTORICAL_SKEW_HOURS,
+    REGIME_RULES_VERSION,
+    REGIME_THRESHOLDS,
+    classify_regime,
+)
 from app.quant.screening import (
+    DEFAULT_MIN_TRUSTED_VOL_TO_MCAP,
+    DEFAULT_MIN_TRUSTED_VOLUME_24H_USD,
     MOMENTUM_METHODOLOGY_VERSION,
     UNIVERSE_POLICY_VERSION,
     UniverseAsset,
@@ -70,8 +90,10 @@ from app.quant.screening import (
     screen_movers,
 )
 from app.quant.sectors import (
+    CAP_WEIGHT_OUTLIER_RULES,
     MAX_BENCHMARK_TIMESTAMP_SKEW_SECONDS,
     MIN_SECTOR_CONSTITUENTS,
+    SECTOR_SIGNAL_RULES,
     Constituent,
     aggregate_sector,
     classify_rotation_signal,
@@ -111,6 +133,7 @@ from app.schemas.tools import (
     HistoricalPerformanceData,
     HistoricalPerformanceInput,
     MarketOverviewData,
+    MarketQualityClass,
     MarketRegimeData,
     MarketWideLiquidationsContext,
     MomentumRow,
@@ -148,7 +171,7 @@ GLOBAL = "/v1/global-metrics/quotes/latest"
 GLOBAL_HISTORICAL = "/v1/global-metrics/quotes/historical"
 FEAR = "/v3/fear-and-greed/latest"
 FEAR_HISTORICAL = "/v3/fear-and-greed/historical"
-HISTORICAL_TREND_TTL_SECONDS = 86400
+HISTORICAL_TREND_TTL_SECONDS = 86400  # 24h cache per CMC credit budget; >6h skew triggers warning
 LISTINGS = "/v1/cryptocurrency/listings/latest"
 QUOTES = "/v2/cryptocurrency/quotes/latest"
 INFO = "/v2/cryptocurrency/info"
@@ -737,6 +760,26 @@ async def _deep_scan_limit(
     return universe_size, False
 
 
+def _historical_skew_hours(
+    collector: Collector,
+    *,
+    live_endpoint: str,
+) -> float | None:
+    live_ts = _latest_source_timestamp(collector, live_endpoint)
+    if live_ts is None:
+        live_ts = _latest_source_timestamp(collector, LISTINGS)
+    hist_timestamps = [
+        ts
+        for ep in (GLOBAL_HISTORICAL, FEAR_HISTORICAL)
+        if (ts := _latest_source_timestamp(collector, ep)) is not None
+    ]
+    if live_ts is None or not hist_timestamps:
+        return None
+    oldest_hist = min(hist_timestamps)
+    skew = abs((live_ts - oldest_hist).total_seconds()) / 3600.0
+    return round(skew, 2)
+
+
 async def get_market_overview(
     quote_currency: str = "USD",
     override_cmc_key: str | None = None,
@@ -796,6 +839,7 @@ async def get_market_overview(
         overview_notes,
         "top50_breadth_positive_pct",
     )
+    skew_hours = _historical_skew_hours(collector, live_endpoint=GLOBAL)
     data = MarketOverviewData(
         quote_currency=quote_currency,
         total_market_cap=total_mcap,
@@ -815,6 +859,7 @@ async def get_market_overview(
         fear_greed_avg_30d=fear_trends.get("fear_greed_avg_30d"),
         fear_greed_change_7d=fear_trends.get("fear_greed_change_7d"),
         fear_greed_change_30d=fear_trends.get("fear_greed_change_30d"),
+        historical_context_skew_hours=skew_hours,
         btc=_find(briefs, "BTC"),
         eth=_find(briefs, "ETH"),
         sol=_find(briefs, "SOL"),
@@ -823,6 +868,33 @@ async def get_market_overview(
         )[:5],
         top_losers=sorted(negative_briefs, key=lambda row: row.percent_change_24h or 0.0)[:5],
     )
+    hist_skewed = (
+        skew_hours is not None and skew_hours > DEFAULT_MAX_HISTORICAL_SKEW_HOURS
+    )
+    overview_warnings: list[str] = []
+    if hist_skewed and skew_hours is not None:
+        overview_warnings.append(
+            f"HISTORICAL_MACRO_CACHE_SKEW: 7d/30d historical context lags live quotes by "
+            f"{skew_hours:.1f}h (>{DEFAULT_MAX_HISTORICAL_SKEW_HOURS:.1f}h)."
+        )
+        overview_notes.append(
+            f"7d/30d historical context lags live quotes by {skew_hours:.1f}h; "
+            "short-term 24h readings and 7d/30d series reflect different observation times."
+        )
+    hist_prov = _endpoint_provenance(
+        collector,
+        GLOBAL_HISTORICAL,
+        available=data.total_market_cap_change_7d_pct is not None,
+        unavailable_availability="UNAVAILABLE_TIER",
+        reason_code="CMC_HISTORICAL_GLOBAL_UNAVAILABLE",
+    )
+    if hist_skewed:
+        hist_prov = hist_prov.model_copy(
+            update={
+                "freshness": Freshness.STALE,
+                "reason_code": "HISTORICAL_MACRO_CACHE_SKEW",
+            }
+        )
     field_prov = {
         "macro_global": _endpoint_provenance(
             collector, GLOBAL, available=total_mcap is not None
@@ -833,13 +905,7 @@ async def get_market_overview(
         "top50_breadth": _endpoint_provenance(
             collector, LISTINGS, available=top50_breadth is not None
         ),
-        "historical_trends_7d_30d": _endpoint_provenance(
-            collector,
-            GLOBAL_HISTORICAL,
-            available=data.total_market_cap_change_7d_pct is not None,
-            unavailable_availability="UNAVAILABLE_TIER",
-            reason_code="CMC_HISTORICAL_GLOBAL_UNAVAILABLE",
-        ),
+        "historical_trends_7d_30d": hist_prov,
     }
     return await _envelope(
         "get_market_overview",
@@ -847,7 +913,7 @@ async def get_market_overview(
         f"Market overview in {quote_currency}.",
         data,
         ["total_market_cap", "fear_greed", "top50_breadth", "historical_trends_7d_30d"],
-        "latest; 7d-30d daily historical context (24h cached)",
+        "latest; 7d-30d daily historical context (6h TTL cached)",
         [],
         collector,
         bound,
@@ -856,9 +922,13 @@ async def get_market_overview(
         methodology_parameters={
             "quote_currency": quote_currency,
             "breadth_sample_size": len(briefs),
+            "historical_context_ttl_seconds": HISTORICAL_TREND_TTL_SECONDS,
+            "historical_context_skew_hours": skew_hours,
+            "max_historical_skew_hours": DEFAULT_MAX_HISTORICAL_SKEW_HOURS,
         },
         request_parameters={"quote_currency": quote_currency},
         field_provenance=field_prov,
+        warnings=overview_warnings,
     )
 
 
@@ -885,6 +955,8 @@ async def scan_market_movers(
         collector.records.append(CallRecord(LISTINGS, error="BTC 7d change was missing"))
     eligible_universe: list[UniverseAsset] = []
     excluded_stables = 0
+    excluded_tokenized_equities = 0
+    excluded_leveraged_tokens = 0
     unknown_class_count = 0
     corrupt_excluded = 0
     universe_class_counts: dict[str, int] = {}
@@ -899,15 +971,28 @@ async def scan_market_movers(
             name=_text(row, "name"),
         )
         universe_class_counts[u_cls] = universe_class_counts.get(u_cls, 0) + 1
-        if stable_cls == "verified_stablecoin":
+        if stable_cls == "verified_stablecoin" or u_cls == "verified_stablecoin":
             excluded_stables += 1
+            continue
+        if u_cls == "tokenized_equity_rwa" and not params.include_tokenized_equities:
+            excluded_tokenized_equities += 1
+            continue
+        if u_cls == "leveraged_token" and not params.include_leveraged_tokens:
+            excluded_leveraged_tokens += 1
             continue
         if _is_corrupt_listing_quote(row, params.quote_currency):
             corrupt_excluded += 1
             continue
-        if stable_cls == "unknown":
+        if stable_cls == "unknown" or u_cls == "unknown":
             unknown_class_count += 1
         eligible_universe.append(_universe(row, params.quote_currency))
+    btc_ts_dt = _latest_source_timestamp(collector, LISTINGS)
+    btc_ts_iso = btc_ts_dt.isoformat() if btc_ts_dt is not None else None
+    trusted_vol_floor = (
+        params.min_trusted_volume_24h_usd
+        if params.min_trusted_volume_24h_usd is not None
+        else DEFAULT_MIN_TRUSTED_VOLUME_24H_USD
+    )
     screened = screen_movers(
         eligible_universe,
         btc_percent_change_7d=btc_7d,
@@ -919,10 +1004,14 @@ async def scan_market_movers(
         max_7d_gain_pct=params.max_7d_gain_pct,
         rank_by=params.rank_by,
         limit=params.limit,
+        min_trusted_volume_24h_usd=trusted_vol_floor,
+        exclude_low_liquidity=params.exclude_low_liquidity,
     )
     data = ScanMoversData(
         quote_currency=params.quote_currency,
         rank_by=params.rank_by,
+        benchmark_btc_change_7d_pct=btc_7d,
+        benchmark_timestamp=btc_ts_iso,
         movers=[
             MoverRow(
                 cmc_id=row.cmc_id,
@@ -936,8 +1025,15 @@ async def scan_market_movers(
                 percent_change_30d=row.percent_change_30d,
                 percent_change_60d=row.percent_change_60d,
                 rs_vs_btc_7d=row.rs_vs_btc_7d,
+                rs_vs_btc_7d_arithmetic_pp=row.rs_vs_btc_7d_arithmetic_pp,
+                rs_vs_btc_7d_geometric_pct=row.rs_vs_btc_7d_geometric_pct,
                 composite_momentum_score=row.composite_momentum_score,
                 timeframes_available=row.timeframes_available,
+                momentum_weight_coverage=row.momentum_weight_coverage,
+                momentum_missing_timeframes=list(row.momentum_missing_timeframes),
+                momentum_effective_weights=row.momentum_effective_weights,
+                low_liquidity_flagged=row.low_liquidity_flagged,
+                liquidity_warning=row.liquidity_warning,
                 multi_horizon_risk=row.multi_horizon_risk,
             )
             for row in screened
@@ -949,6 +1045,17 @@ async def scan_market_movers(
         notes.append(
             f"{excluded_stables} verified stablecoin(s) excluded from directional mover "
             "rankings using CoinMarketCap canonical stablecoin tags."
+        )
+    if excluded_tokenized_equities > 0:
+        notes.append(
+            f"{excluded_tokenized_equities} tokenized equity/ETF RWA instrument(s) excluded "
+            "from crypto mover rankings under default universe_policy_v2 (set "
+            "include_tokenized_equities=true to opt in)."
+        )
+    if excluded_leveraged_tokens > 0:
+        notes.append(
+            f"{excluded_leveraged_tokens} leveraged token(s) excluded from crypto mover "
+            "rankings under default universe_policy_v2."
         )
     if unknown_class_count > 0:
         notes.append(
@@ -998,6 +1105,14 @@ async def scan_market_movers(
             "Multi-horizon anti-chase history incomplete (missing 7d or 30d returns, "
             "not zero-filled) for: " + ", ".join(missing_horizon_syms) + "."
         )
+    low_liq_movers = [m.symbol for m in data.movers if m.low_liquidity_flagged]
+    mover_warnings: list[str] = []
+    if low_liq_movers:
+        mover_warnings.append(
+            f"LOW_LIQUIDITY_MOVER_WARNING: {', '.join(low_liq_movers)} fell below "
+            f"trusted liquidity threshold (${trusted_vol_floor:,.0f} 24h vol or "
+            f"{DEFAULT_MIN_TRUSTED_VOL_TO_MCAP:.4f} turnover); score does not imply tradability."
+        )
     if not data.movers:
         status = EvidenceStatus.INSUFFICIENT_DATA
     elif any(record.error for record in collector.records):
@@ -1019,13 +1134,24 @@ async def scan_market_movers(
         methodology_parameters={
             "universe_policy_version": UNIVERSE_POLICY_VERSION,
             "momentum_weights": MOMENTUM_WEIGHTS,
+            "momentum_formula": MOMENTUM_FORMULA_SPEC,
+            "rs_formula": "arithmetic_spread_pp (asset_change - btc_change); geometric optional",
+            "min_trusted_volume_24h_usd": trusted_vol_floor,
+            "min_trusted_vol_to_mcap": DEFAULT_MIN_TRUSTED_VOL_TO_MCAP,
+            "exclude_low_liquidity": params.exclude_low_liquidity,
+            "low_liquidity_mover_count": len(low_liq_movers),
+            "benchmark_btc_change_7d_pct": btc_7d,
             "universe_requested": params.universe_size,
             "universe_scanned": len(rows),
             "universe_eligible": len(eligible_universe),
             "excluded_stablecoins": excluded_stables,
+            "excluded_tokenized_equities": excluded_tokenized_equities,
+            "excluded_leveraged_tokens": excluded_leveraged_tokens,
             "excluded_corrupt_or_zero_volume": corrupt_excluded,
             "unknown_classification_retained": unknown_class_count,
             "universe_class_breakdown": universe_class_counts,
+            "include_tokenized_equities": params.include_tokenized_equities,
+            "include_leveraged_tokens": params.include_leveraged_tokens,
             "rank_by": params.rank_by,
         },
         request_parameters=params.model_dump(mode="json"),
@@ -1041,6 +1167,7 @@ async def scan_market_movers(
                 reason_code="BTC_7D_MISSING",
             ),
         },
+        warnings=mover_warnings,
     )
 
 
@@ -1082,7 +1209,14 @@ async def compare_assets(
             "One or more assets had fewer than 4 momentum timeframes (24h/7d/30d/60d); "
             "composite_momentum_score re-normalized available timeframes."
         )
-    data = CompareAssetsData(quote_currency=params.quote_currency, assets=comparisons)
+    btc_ts_dt = _latest_source_timestamp(collector, QUOTES)
+    btc_ts_iso = btc_ts_dt.isoformat() if btc_ts_dt is not None else None
+    data = CompareAssetsData(
+        quote_currency=params.quote_currency,
+        benchmark_btc_change_7d_pct=as_float(btc_quote.get("percent_change_7d")),
+        benchmark_timestamp=btc_ts_iso,
+        assets=comparisons,
+    )
     if not comparisons:
         status = EvidenceStatus.INSUFFICIENT_DATA
     elif len(comparisons) < len(params.symbols) or any(
@@ -1120,6 +1254,12 @@ async def compare_assets(
         methodology_version=METRICS_METHODOLOGY_VERSION,
         methodology_parameters={
             "momentum_weights": MOMENTUM_WEIGHTS,
+            "momentum_formula": MOMENTUM_FORMULA_SPEC,
+            "rs_formula": "arithmetic_spread_pp (asset_change - btc_change); geometric optional",
+            "supply_metric_semantics": {
+                "circulating_supply_pct": "circulating_supply / max_supply * 100",
+                "circulating_vs_total_supply_pct": "circulating_supply / total_supply * 100",
+            },
             "requested_symbols": params.symbols,
             "resolved_count": len(comparisons),
             "unresolved_symbols": unresolved_syms,
@@ -1193,7 +1333,7 @@ async def analyze_asset(
     change_7d = as_float(quote.get("percent_change_7d"))
     change_30d = as_float(quote.get("percent_change_30d"))
     change_60d = as_float(quote.get("percent_change_60d"))
-    momentum_score, tf_count = composite_momentum_score(
+    mom_eval = evaluate_momentum_with_coverage(
         {
             "24h": change_24h,
             "7d": change_7d,
@@ -1201,9 +1341,13 @@ async def analyze_asset(
             "60d": change_60d,
         }
     )
+    momentum_score = mom_eval.score
+    tf_count = mom_eval.timeframes_available
     if 0 < tf_count < 4:
         notes.append(
-            f"{params.symbol} had {tf_count} of 4 momentum timeframes (24h/7d/30d/60d); "
+            f"{params.symbol} had {tf_count} of 4 momentum timeframes (24h/7d/30d/60d; "
+            f"weight_coverage={mom_eval.weight_coverage:.2f}, "
+            f"missing={list(mom_eval.missing_timeframes)}); "
             "composite_momentum_score re-normalized available timeframes."
         )
     data = AnalyzeAssetData(
@@ -1229,6 +1373,10 @@ async def analyze_asset(
             as_float((asset or {}).get("circulating_supply")),
             as_float((asset or {}).get("max_supply")),
         ),
+        circulating_vs_total_supply_pct=circulating_vs_total_supply_pct(
+            as_float((asset or {}).get("circulating_supply")),
+            as_float((asset or {}).get("total_supply")),
+        ),
         tags=tags,
         percent_change_24h=change_24h,
         percent_change_7d=change_7d,
@@ -1246,12 +1394,32 @@ async def analyze_asset(
             change_30d,
             as_float(btc_quote.get("percent_change_30d")),
         ),
+        rs_vs_btc_7d_arithmetic_pp=relative_strength(
+            change_7d,
+            as_float(btc_quote.get("percent_change_7d")),
+        ),
+        rs_vs_btc_7d_geometric_pct=geometric_relative_strength(
+            change_7d,
+            as_float(btc_quote.get("percent_change_7d")),
+        ),
+        benchmark_btc_change_7d_pct=as_float(btc_quote.get("percent_change_7d")),
+        benchmark_timestamp=(
+            ts.isoformat() if (ts := _latest_source_timestamp(collector, QUOTES)) else None
+        ),
         composite_momentum_score=momentum_score,
         timeframes_available=tf_count,
+        momentum_weight_coverage=mom_eval.weight_coverage,
+        momentum_missing_timeframes=list(mom_eval.missing_timeframes),
+        momentum_effective_weights=mom_eval.effective_weights,
         annualized_volatility=annualized_volatility(log_returns(series)),
         max_drawdown=maximum_drawdown(series),
         price_performance=periods,
     )
+    if data.max_supply is None and data.circulating_vs_total_supply_pct is not None:
+        notes.append(
+            f"{params.symbol} max_supply is unavailable/uncapped; circulating_supply_pct "
+            "(ratio to max_supply) is null while circulating_vs_total_supply_pct is provided."
+        )
     if asset is None:
         status = EvidenceStatus.INSUFFICIENT_DATA
     elif performance_unavailable or any(record.error for record in collector.records):
@@ -1283,6 +1451,12 @@ async def analyze_asset(
         methodology_version=METRICS_METHODOLOGY_VERSION,
         methodology_parameters={
             "momentum_weights": MOMENTUM_WEIGHTS,
+            "momentum_formula": MOMENTUM_FORMULA_SPEC,
+            "rs_formula": "arithmetic_spread_pp (asset_change - btc_change); geometric optional",
+            "supply_metric_semantics": {
+                "circulating_supply_pct": "circulating_supply / max_supply * 100",
+                "circulating_vs_total_supply_pct": "circulating_supply / total_supply * 100",
+            },
             "symbol_resolved": resolved_id is not None,
             "ambiguous_candidates": ambiguous_syms.get(params.symbol),
         },
@@ -1351,7 +1525,14 @@ async def analyze_momentum(
             "One or more assets had fewer than 4 momentum timeframes (24h/7d/30d/60d); "
             "composite_momentum_score re-normalized available timeframes."
         )
-    data = AnalyzeMomentumData(quote_currency=params.quote_currency, assets=rows)
+    btc_ts_dt = _latest_source_timestamp(collector, QUOTES)
+    btc_ts_iso = btc_ts_dt.isoformat() if btc_ts_dt is not None else None
+    data = AnalyzeMomentumData(
+        quote_currency=params.quote_currency,
+        benchmark_btc_change_7d_pct=as_float(btc.get("percent_change_7d")),
+        benchmark_timestamp=btc_ts_iso,
+        assets=rows,
+    )
     if resolved_count == 0:
         status = EvidenceStatus.INSUFFICIENT_DATA
     elif resolved_count < len(params.symbols) or any(record.error for record in collector.records):
@@ -1372,6 +1553,7 @@ async def analyze_momentum(
             "composite_momentum_score",
             "acceleration_7d_vs_30d",
             "daily_rate_spread_7d_vs_30d_pct",
+            "compound_daily_rate_spread_7d_vs_30d_pct",
         ],
         "latest quotes",
         [row.cmc_id for row in rows if row.cmc_id is not None],
@@ -1381,9 +1563,18 @@ async def analyze_momentum(
         methodology_version=MOMENTUM_METHODOLOGY_VERSION,
         methodology_parameters={
             "momentum_weights": MOMENTUM_WEIGHTS,
+            "momentum_formula": MOMENTUM_FORMULA_SPEC,
+            "rs_formula": "arithmetic_spread_pp (asset_change - btc_change); geometric optional",
+            "daily_rate_spread_formulas": {
+                "daily_rate_spread_7d_vs_30d_pct": "simple_average: (r7/7) - (r30/30) pp/day",
+                "compound_daily_rate_spread_7d_vs_30d_pct": (
+                    "compound_geometric: ((1+r7/100)^(1/7)-1) - ((1+r30/100)^(1/30)-1) pp/day"
+                ),
+            },
             "acceleration_note": (
                 "acceleration_7d_vs_30d is cumulative (7d - 30d) pp spread; "
-                "daily_rate_spread_7d_vs_30d_pct normalizes to (7d/7) - (30d/30) pp/day."
+                "daily_rate_spread_7d_vs_30d_pct uses simple daily average and "
+                "compound_daily_rate_spread_7d_vs_30d_pct uses geometric daily compounding."
             ),
             "resolved_count": resolved_count,
             "requested_count": len(params.symbols),
@@ -1431,17 +1622,31 @@ async def detect_market_anomalies(
         btc_change = as_float(quote_of(btc, params.quote_currency).get("percent_change_24h"))
     eligible_rows: list[dict[str, object]] = []
     excluded_stables = 0
+    excluded_tokenized_equities = 0
+    excluded_leveraged_tokens = 0
     unknown_class_count = 0
     corrupt_excluded = 0
     for row in rows:
-        stable_cls = classify_stablecoin(_raw_tags(row))
-        if stable_cls == "verified_stablecoin":
+        tags = _raw_tags(row)
+        stable_cls = classify_stablecoin(tags)
+        u_cls = classify_asset_universe(
+            tags,
+            symbol=str(row.get("symbol") or ""),
+            name=_text(row, "name"),
+        )
+        if stable_cls == "verified_stablecoin" or u_cls == "verified_stablecoin":
             excluded_stables += 1
+            continue
+        if u_cls == "tokenized_equity_rwa":
+            excluded_tokenized_equities += 1
+            continue
+        if u_cls == "leveraged_token":
+            excluded_leveraged_tokens += 1
             continue
         if _is_corrupt_listing_quote(row, params.quote_currency, allow_zero_volume=True):
             corrupt_excluded += 1
             continue
-        if stable_cls == "unknown":
+        if stable_cls == "unknown" or u_cls == "unknown":
             unknown_class_count += 1
         eligible_rows.append(row)
     notes: list[str] = []
@@ -1450,6 +1655,15 @@ async def detect_market_anomalies(
         notes.append(
             f"{excluded_stables} verified stablecoin(s) excluded from anomaly distribution "
             "calculations using CoinMarketCap canonical stablecoin tags."
+        )
+    if excluded_tokenized_equities > 0:
+        notes.append(
+            f"{excluded_tokenized_equities} tokenized equity/ETF RWA instrument(s) excluded from "
+            "crypto anomaly distribution under universe_policy_v2."
+        )
+    if excluded_leveraged_tokens > 0:
+        notes.append(
+            f"{excluded_leveraged_tokens} leveraged token(s) excluded from anomaly distribution."
         )
     if corrupt_excluded > 0:
         notes.append(
@@ -1485,7 +1699,9 @@ async def detect_market_anomalies(
             f"below minimum {MIN_ANOMALY_SAMPLE}; volume outlier detection withheld."
         )
     else:
-        volume_hits = _outlier_hits(eligible_rows, ratios, "ln_volume_to_mcap")
+        volume_hits = _outlier_hits(
+            eligible_rows, ratios, "ln_volume_to_mcap", quote_currency=params.quote_currency
+        )
     if valid_change_count < MIN_ANOMALY_SAMPLE:
         change_hits: list[AnomalyHit] = []
         insufficient_sample = True
@@ -1494,7 +1710,9 @@ async def detect_market_anomalies(
             f"below minimum {MIN_ANOMALY_SAMPLE}; price-change outlier detection withheld."
         )
     else:
-        change_hits = _outlier_hits(eligible_rows, changes, "percent_change_24h")
+        change_hits = _outlier_hits(
+            eligible_rows, changes, "percent_change_24h", quote_currency=params.quote_currency
+        )
     high_vol_syms: list[str] = []
     low_vol_syms: list[str] = []
     unclear_vol_syms: list[str] = []
@@ -1528,21 +1746,40 @@ async def detect_market_anomalies(
             "neither bullish nor bearish): " + "; ".join(parts) + "."
         )
     divergences = []
+    illiquid_divergences: list[str] = []
     for row in eligible_rows:
         change = as_float(quote_of(row, params.quote_currency).get("percent_change_24h"))
         symbol = str(row.get("symbol") or "")
-        if symbol == "BTC" or not btc_divergence(change, btc_change):
+        if symbol == "BTC":
             continue
+        div_cls = classify_btc_divergence(change, btc_change)
+        if div_cls is None:
+            continue
+        mq, liq_flag = _classify_row_market_quality(row, params.quote_currency)
+        if liq_flag:
+            illiquid_divergences.append(symbol)
         divergences.append(
             BtcDivergence(
                 symbol=symbol,
                 cmc_id=row.get("id") if isinstance(row.get("id"), int) else None,
                 asset_change_24h_pct=change,
                 btc_change_24h_pct=btc_change,
-                divergence_pct=(
-                    None if change is None or btc_change is None else change - btc_change
-                ),
+                divergence_pct=div_cls.divergence_pct,
+                divergence_type=div_cls.divergence_type,
+                market_quality=mq,
+                liquidity_flagged=liq_flag,
             )
+        )
+    if btc_change is None:
+        notes.append(
+            "BTC 24h benchmark return was unavailable in sampled listings; btc_divergences "
+            "detection skipped cleanly."
+        )
+    max_abs_24h = max((abs(v) for v in changes if v is not None), default=0.0)
+    if max_abs_24h >= 200.0:
+        notes.append(
+            f"Extreme 24h return tail ({max_abs_24h:.1f}%) expands sample standard deviation; "
+            "compare modified_z_score (MAD-based) alongside standard z_score."
         )
     data = DetectAnomaliesData(
         quote_currency=params.quote_currency,
@@ -1563,24 +1800,25 @@ async def detect_market_anomalies(
         f"({len(high_vol_syms)} high-volume, {len(low_vol_syms)} low-volume/illiquidity, "
         f"{len(change_hits)} price-change) and {len(divergences)} BTC divergences."
     )
-    illiquid_price_outliers: list[str] = []
-    row_by_sym = {str(r.get("symbol") or ""): r for r in eligible_rows}
-    for hit in change_hits:
-        raw_r = row_by_sym.get(hit.symbol)
-        if raw_r is None:
-            continue
-        q = quote_of(raw_r, params.quote_currency)
-        v24 = as_float(q.get("volume_24h"))
-        mc = as_float(q.get("market_cap"))
-        v_mcap = volume_to_mcap(v24, mc)
-        if (v24 is not None and v24 < 100_000.0) or (v_mcap is not None and v_mcap < 0.001):
-            illiquid_price_outliers.append(hit.symbol)
+    illiquid_price_outliers = [
+        hit.symbol for hit in change_hits if hit.liquidity_flagged is True
+    ]
     anom_warnings: list[str] = []
     if illiquid_price_outliers:
         anom_warnings.append(
             "Low-liquidity price outlier warning (unreliable / thin-book move): "
             + ", ".join(illiquid_price_outliers)
         )
+    if illiquid_divergences:
+        anom_warnings.append(
+            "Low-liquidity BTC divergence warning (thin-book move, not confirmed liquidity): "
+            + ", ".join(illiquid_divergences)
+        )
+    notes.append(
+        "Statistical anomalies (z_score / modified_z_score / BTC divergence) measure distribution "
+        "deviation only and are separated from market_quality; thin-book signals do not imply "
+        "tradable or actionable opportunities."
+    )
     return await _envelope(
         "detect_market_anomalies",
         status,
@@ -1601,8 +1839,11 @@ async def detect_market_anomalies(
             "sample_size_percent_change_24h": valid_change_count,
             "z_score_threshold": OUTLIER_Z,
             "modified_z_score_threshold": OUTLIER_MODIFIED_Z,
-            "btc_divergence_threshold_pct": 8.0,
+            "btc_divergence_threshold_pct": DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
+            "btc_same_direction_tail_threshold_pct": DEFAULT_SAME_DIRECTION_TAIL_THRESHOLD_PCT,
             "excluded_stablecoins": excluded_stables,
+            "excluded_tokenized_equities": excluded_tokenized_equities,
+            "excluded_leveraged_tokens": excluded_leveraged_tokens,
             "excluded_corrupt_returns": corrupt_excluded,
             "unknown_classification_retained": unknown_class_count,
         },
@@ -1664,9 +1905,19 @@ async def analyze_market_regime(
     outperforming = None
     if btc_change is not None and alt_known:
         outperforming = btc_change > float(pd.Series(alt_known).median())
-    stale_inputs = any(
-        record.meta.freshness != "FRESH" for record in collector.records if record.meta is not None
+    live_stale = any(
+        record.meta.freshness != "FRESH"
+        for record in collector.records
+        if record.meta is not None and record.endpoint in {GLOBAL, FEAR, LISTINGS}
     )
+    skew_hours = _historical_skew_hours(collector, live_endpoint=GLOBAL)
+    non_stable_majors_7d = [
+        val
+        for row in rows
+        if classify_stablecoin(_raw_tags(row)) != "verified_stablecoin"
+        and (val := as_float(quote_of(row, quote_currency).get("percent_change_7d"))) is not None
+    ][:10]
+    stabilizing_7d_majors = sum(1 for val in non_stable_majors_7d if val > 0.0)
     assessment = classify_regime(
         total_mcap_change_24h_pct=metrics.get("total_market_cap_change_24h_pct"),
         btc_dominance_change_24h=metrics.get("btc_dominance_change_24h"),
@@ -1674,11 +1925,14 @@ async def analyze_market_regime(
         fear_greed_value=fg_value,
         btc_outperforming_median_alt=outperforming,
         breadth_sample_size=len(known_changes),
-        stale_inputs=stale_inputs,
+        stale_inputs=live_stale,
         fear_greed_avg_7d=fear_trends.get("fear_greed_avg_7d"),
         fear_greed_avg_30d=fear_trends.get("fear_greed_avg_30d"),
         fear_greed_change_7d=fear_trends.get("fear_greed_change_7d"),
         total_mcap_change_7d_pct=global_trends.get("total_market_cap_change_7d_pct"),
+        historical_context_skew_hours=skew_hours,
+        stabilizing_7d_majors_count=stabilizing_7d_majors,
+        majors_sample_count=len(non_stable_majors_7d),
     )
     data = MarketRegimeData(
         regime=assessment.regime,  # type: ignore[arg-type]
@@ -1697,11 +1951,21 @@ async def analyze_market_regime(
         fear_greed_change_30d=fear_trends.get("fear_greed_change_30d"),
         signal_conflict=assessment.signal_conflict,
         confidence=assessment.confidence,  # type: ignore[arg-type]
+        historical_context_skew_hours=skew_hours,
         dominant_signals=assessment.dominant_signals,
         conflicting_signals=assessment.conflicting_signals,
         rationale=assessment.rationale,
     )
     notes: list[str] = list(trend_notes)
+    regime_warnings: list[str] = []
+    hist_skewed = (
+        skew_hours is not None and skew_hours > DEFAULT_MAX_HISTORICAL_SKEW_HOURS
+    )
+    if hist_skewed and skew_hours is not None:
+        regime_warnings.append(
+            f"HISTORICAL_MACRO_CACHE_SKEW: 7d/30d historical macro series lags live quotes by "
+            f"{skew_hours:.1f}h (>{DEFAULT_MAX_HISTORICAL_SKEW_HOURS:.1f}h)."
+        )
     if assessment.signal_conflict:
         notes.append(
             "Market structure and sentiment signals conflict; treat regime classification "
@@ -1734,7 +1998,7 @@ async def analyze_market_regime(
             "signal_conflict",
             "historical_trends_7d_30d",
         ],
-        "latest; 7d-30d daily historical context (24h cached)",
+        "latest; 7d-30d daily historical context (6h TTL cached)",
         [],
         collector,
         bound,
@@ -1743,7 +2007,11 @@ async def analyze_market_regime(
         methodology_parameters={
             "quote_currency": quote_currency,
             "breadth_sample_size": len(known_changes),
-            "stale_inputs": stale_inputs,
+            "stale_inputs": live_stale,
+            "historical_context_ttl_seconds": HISTORICAL_TREND_TTL_SECONDS,
+            "historical_context_skew_hours": skew_hours,
+            "stabilizing_7d_majors_count": stabilizing_7d_majors,
+            "majors_sample_count": len(non_stable_majors_7d),
             "thresholds": REGIME_THRESHOLDS,
         },
         request_parameters={"quote_currency": quote_currency},
@@ -1757,7 +2025,34 @@ async def analyze_market_regime(
             "top50_breadth": _endpoint_provenance(
                 collector, LISTINGS, available=data.top50_breadth_positive_pct is not None
             ),
+            "historical_trends_7d_30d": (
+                hist_prov.model_copy(
+                    update={
+                        "freshness": "STALE",
+                        "reason_code": "HISTORICAL_MACRO_CACHE_SKEW",
+                    }
+                )
+                if hist_skewed
+                and (
+                    hist_prov := _endpoint_provenance(
+                        collector,
+                        GLOBAL_HISTORICAL,
+                        available=data.total_market_cap_change_7d_pct is not None,
+                        unavailable_availability="UNAVAILABLE_TIER",
+                        reason_code="CMC_HISTORICAL_GLOBAL_UNAVAILABLE",
+                    )
+                ).availability
+                == "AVAILABLE"
+                else _endpoint_provenance(
+                    collector,
+                    GLOBAL_HISTORICAL,
+                    available=data.total_market_cap_change_7d_pct is not None,
+                    unavailable_availability="UNAVAILABLE_TIER",
+                    reason_code="CMC_HISTORICAL_GLOBAL_UNAVAILABLE",
+                )
+            ),
         },
+        warnings=regime_warnings,
     )
 
 
@@ -1961,6 +2256,13 @@ async def analyze_sector_rotation(
             "Sector rotation relied on verified snapshot fallback for one or more tier-restricted "
             "category endpoints; inspect evidence.freshness and source_timestamps."
         )
+    if market_volume is not None:
+        notes.append(
+            f"sector_volume_share_pct uses Top-200 listings aggregate 24h volume "
+            f"(${market_volume:,.0f}, including stablecoins) as a cross-sector denominator, which "
+            "can differ from global ex-stablecoin spot volume; overlapping multi-tag sectors "
+            "are not mutually exclusive."
+        )
     data = SectorRotationData(
         quote_currency=request.quote_currency,
         sectors=snapshots,
@@ -2004,6 +2306,10 @@ async def analyze_sector_rotation(
             "unique_constituent_count": unique_count,
             "overlapping_asset_count": overlap_count,
             "non_mutually_exclusive_shares": True,
+            "sector_volume_share_denominator": "top_200_listings_sum_including_stablecoins",
+            "sector_volume_share_market_volume": market_volume,
+            "sector_signal_rules": SECTOR_SIGNAL_RULES,
+            "cap_weight_outlier_rules": CAP_WEIGHT_OUTLIER_RULES,
         },
         request_parameters=request.model_dump(mode="json"),
         field_provenance={
@@ -2040,13 +2346,31 @@ async def get_historical_performance(
 
     used_warehouse = False
     warehouse_source = DAILY_CLOSE_SOURCE
+    as_of_now = bound.now()
+    as_of_utc_date = (
+        as_of_now.astimezone(UTC).date() if as_of_now.tzinfo else as_of_now.date()
+    )
+    future_rows_excluded = 0
     if asset.empty and bound.daily_closes is not None and asset_id is not None:
+        target_days = max(params.count, MIN_WAREHOUSE_DAYS)
         warehouse_rows: list[DailyCloseRow] = await bound.daily_closes.list_asset_closes(
             asset_id,
-            limit=max(params.count, MIN_WAREHOUSE_DAYS),
+            limit=target_days + 10,
         )
-        dedup_asset = {row.utc_date: row for row in warehouse_rows if row.close_price > 0}
-        valid_asset_rows = [dedup_asset[d] for d in sorted(dedup_asset)]
+        dedup_asset: dict[object, DailyCloseRow] = {}
+        for row in warehouse_rows:
+            if not (math.isfinite(row.close_price) and row.close_price > 0):
+                continue
+            if row.utc_date > as_of_utc_date:
+                future_rows_excluded += 1
+                continue
+            dedup_asset[row.utc_date] = row
+        valid_asset_rows = [dedup_asset[d] for d in sorted(dedup_asset)][-target_days:]  # type: ignore[type-var]
+        if future_rows_excluded > 0:
+            notes.append(
+                f"Look-ahead guard excluded {future_rows_excluded} warehouse row(s) with "
+                f"utc_date > {as_of_utc_date.isoformat()}."
+            )
         if len(valid_asset_rows) >= MIN_WAREHOUSE_DAYS:
             used_warehouse = True
             warehouse_source = valid_asset_rows[-1].source or DAILY_CLOSE_SOURCE
@@ -2094,16 +2418,23 @@ async def get_historical_performance(
                 f"Historical performance computed from daily_asset_closes warehouse "
                 f"({len(valid_asset_rows)} observed daily listings-snapshot reference closes, "
                 f"source={warehouse_source}); this is an observed snapshot/reference series, "
-                "not official CoinMarketCap OHLCV historical closes. "
+                "not official CoinMarketCap OHLCV historical closes and not survivorship-adjusted "
+                "(duplicate or non-positive UTC closes deduplicated/excluded). "
                 "Volatility annualized with sqrt(365)."
             )
             if benchmark.empty and btc_id is not None:
                 btc_rows = await bound.daily_closes.list_asset_closes(
                     btc_id,
-                    limit=max(params.count, MIN_WAREHOUSE_DAYS),
+                    limit=target_days + 10,
                 )
-                dedup_btc = {row.utc_date: row for row in btc_rows if row.close_price > 0}
-                valid_btc_rows = [dedup_btc[d] for d in sorted(dedup_btc)]
+                dedup_btc = {
+                    row.utc_date: row
+                    for row in btc_rows
+                    if math.isfinite(row.close_price)
+                    and row.close_price > 0
+                    and row.utc_date <= as_of_utc_date
+                }
+                valid_btc_rows = [dedup_btc[d] for d in sorted(dedup_btc)][-target_days:]
                 if len(valid_btc_rows) >= MIN_WAREHOUSE_DAYS:
                     btc_points = [
                         (
@@ -2131,6 +2462,15 @@ async def get_historical_performance(
                 "warehouse historical metrics withheld."
             )
 
+    asset_log_returns = log_returns(asset)
+    consecutive_return_obs = int(len(asset_log_returns))
+    if len(asset) >= 2:
+        skipped_gap_transitions = max(0, (len(asset) - 1) - consecutive_return_obs)
+        if skipped_gap_transitions > 0:
+            notes.append(
+                f"{skipped_gap_transitions} non-consecutive calendar transition(s) (missing "
+                "intermediate UTC days) were excluded from daily return/volatility estimation."
+            )
     overlap = asset.index.intersection(benchmark.index) if not asset.empty else asset.index
     paired_asset = asset.reindex(overlap)
     paired_btc = benchmark.reindex(overlap)
@@ -2142,7 +2482,7 @@ async def get_historical_performance(
         overlap_days=int(len(overlap)),
         simple_return=_window_return(return_series, logarithmic=False),
         log_return=_window_return(return_series, logarithmic=True),
-        annualized_volatility=annualized_volatility(log_returns(asset)),
+        annualized_volatility=annualized_volatility(asset_log_returns),
         max_drawdown=maximum_drawdown(asset),
         beta_vs_btc=beta(simple_returns(paired_asset), simple_returns(paired_btc)),
         correlation_vs_btc=pearson_correlation(
@@ -2205,6 +2545,11 @@ async def get_historical_performance(
         methodology_parameters={
             "min_observations": MIN_OBSERVATIONS,
             "used_warehouse_fallback": used_warehouse,
+            "warehouse_observations": int(len(asset)) if used_warehouse else None,
+            "consecutive_return_observations": consecutive_return_obs,
+            "warehouse_as_of_utc_date": as_of_utc_date.isoformat(),
+            "look_ahead_bias_guarded": True,
+            "warehouse_annualization_basis": "sqrt(365)",
             "overlap_days": data.overlap_days,
         },
         request_parameters=params.model_dump(mode="json"),
@@ -2383,6 +2728,59 @@ async def analyze_derivatives(
     )
     notes.extend(parsed.limitations)
     pair_models = [DerivativePairObservation(**obs) for obs in parsed.market_pairs]
+    excluded_total = max(0, (parsed.sampled_pair_count or 0) - parsed.open_interest_pairs_included)
+
+    venue_dts: list[datetime] = []
+    if derivatives_venues is not None:
+        for venue in derivatives_venues.venues:
+            parsed_v_ts = _parse_time(venue.last_updated)
+            if parsed_v_ts is not None:
+                venue_dts.append(
+                    parsed_v_ts.astimezone(UTC)
+                    if parsed_v_ts.tzinfo is not None
+                    else parsed_v_ts.replace(tzinfo=UTC)
+                )
+    if not venue_dts and (ep_v_ts := _latest_source_timestamp(collector, DERIVATIVES_EXCHANGES)):
+        venue_dts.append(
+            ep_v_ts.astimezone(UTC) if ep_v_ts.tzinfo is not None else ep_v_ts.replace(tzinfo=UTC)
+        )
+    venues_latest_dt = max(venue_dts) if venue_dts else None
+    venues_timestamp_iso = venues_latest_dt.isoformat() if venues_latest_dt is not None else None
+    pairs_latest_dt = _parse_time(parsed.latest_pair_timestamp)
+    if pairs_latest_dt is not None and pairs_latest_dt.tzinfo is None:
+        pairs_latest_dt = pairs_latest_dt.replace(tzinfo=UTC)
+    venues_vs_pairs_skew_minutes: float | None = None
+    if venues_latest_dt is not None and pairs_latest_dt is not None:
+        venues_vs_pairs_skew_minutes = round(
+            abs((venues_latest_dt - pairs_latest_dt).total_seconds()) / 60.0, 2
+        )
+
+    deriv_warnings = list(parsed.warnings)
+    timestamp_warning_parts: list[str] = []
+    if (
+        parsed.pair_timestamp_spread_seconds is not None
+        and parsed.pair_timestamp_spread_seconds
+        > DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES * 60.0
+    ):
+        timestamp_warning_parts.append(
+            f"Pair last_updated spread {parsed.pair_timestamp_spread_seconds:.0f}s "
+            f"(>{DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES:.0f}m)."
+        )
+    if (
+        venues_vs_pairs_skew_minutes is not None
+        and venues_vs_pairs_skew_minutes > DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES
+    ):
+        skew_msg = (
+            f"DERIVATIVES_VENUES_PAIRS_TIMESTAMP_SKEW: /v5/exchange/derivatives/list "
+            f"({venues_timestamp_iso}) and derivatives market-pairs "
+            f"({parsed.latest_pair_timestamp}) differ by {venues_vs_pairs_skew_minutes:.2f}m "
+            f"(>{DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES:.0f}m threshold)."
+        )
+        deriv_warnings.append(skew_msg)
+        notes.append(skew_msg)
+        timestamp_warning_parts.append(skew_msg)
+    timestamp_warning = " ".join(timestamp_warning_parts) if timestamp_warning_parts else None
+
     data = DerivativesAnalysisData(
         symbol=params.symbol,
         cmc_id=cmc_id,
@@ -2390,11 +2788,32 @@ async def analyze_derivatives(
         mode="derivatives",
         funding_rate=parsed.funding_rate,
         open_interest=parsed.open_interest,
+        raw_source_open_interest=parsed.raw_source_open_interest,
+        sampled_open_interest=parsed.open_interest,
+        clean_open_interest=parsed.clean_open_interest,
+        cmc_excluded_venue_open_interest=parsed.cmc_excluded_venue_open_interest,
+        cmc_excluded_venue_oi_share_pct=parsed.cmc_excluded_venue_oi_share_pct,
+        locally_excluded_open_interest=parsed.locally_excluded_open_interest,
+        cmc_outlier_excluded_open_interest=parsed.cmc_outlier_excluded_open_interest,
         liquidations_24h=parsed.liquidations_24h,
         market_pair_count=parsed.market_pair_count,
         sampled_pair_count=parsed.sampled_pair_count,
         open_interest_pairs_included=parsed.open_interest_pairs_included,
+        included_pair_count=parsed.open_interest_pairs_included,
+        clean_oi_pair_count=parsed.clean_oi_pair_count,
+        cmc_excluded_venue_pair_count=parsed.cmc_excluded_venue_pair_count,
+        locally_excluded_pair_count=parsed.locally_excluded_pair_count,
+        cmc_outlier_excluded_pair_count=parsed.cmc_outlier_excluded_pair_count,
+        excluded_pair_count=excluded_total,
         outlier_pairs_excluded=parsed.outlier_pairs_excluded,
+        sample_limit=DERIVATIVES_PAIR_LIMIT,
+        sample_selection_method="cmc_v5_top_n_volume_ranked",
+        earliest_pair_timestamp=parsed.earliest_pair_timestamp,
+        latest_pair_timestamp=parsed.latest_pair_timestamp,
+        pair_timestamp_spread_seconds=parsed.pair_timestamp_spread_seconds,
+        venues_timestamp=venues_timestamp_iso,
+        venues_vs_pairs_skew_minutes=venues_vs_pairs_skew_minutes,
+        timestamp_warning=timestamp_warning,
         market_pairs=pair_models,
         market_wide_liquidations=market_wide_liquidations,
         derivatives_venues=derivatives_venues,
@@ -2454,10 +2873,19 @@ async def analyze_derivatives(
         methodology_version=METRICS_METHODOLOGY_VERSION,
         methodology_parameters={
             "pair_sample_limit": DERIVATIVES_PAIR_LIMIT,
+            "sample_selection_method": "cmc_v5_top_n_volume_ranked",
             "market_pair_count": data.market_pair_count,
             "sampled_pair_count": data.sampled_pair_count,
             "open_interest_pairs_included": data.open_interest_pairs_included,
+            "clean_oi_pair_count": data.clean_oi_pair_count,
+            "cmc_excluded_venue_pair_count": data.cmc_excluded_venue_pair_count,
+            "locally_excluded_pair_count": data.locally_excluded_pair_count,
             "outlier_pairs_excluded": data.outlier_pairs_excluded,
+            "max_price_deviation_pct": DEFAULT_MAX_PRICE_DEVIATION_PCT,
+            "max_index_basis_abs": DEFAULT_MAX_INDEX_BASIS_ABS,
+            "max_comparability_skew_seconds": DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS,
+            "min_comparability_group_size": DEFAULT_MIN_COMPARABILITY_GROUP_SIZE,
+            "max_timestamp_skew_minutes": DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES,
         },
         request_parameters=params.model_dump(mode="json"),
         field_provenance={
@@ -2467,6 +2895,13 @@ async def analyze_derivatives(
                 available=data.open_interest is not None,
                 unavailable_availability="INSUFFICIENT_SAMPLE",
                 reason_code="NO_VALID_OI_PAIRS",
+            ),
+            "clean_open_interest": _endpoint_provenance(
+                collector,
+                DERIVATIVES,
+                available=data.clean_open_interest is not None,
+                unavailable_availability="INSUFFICIENT_SAMPLE",
+                reason_code="NO_CLEAN_OI_PAIRS",
             ),
             "funding_rate_aggregate": FieldProvenance(
                 availability="NOT_APPLICABLE",
@@ -2495,6 +2930,7 @@ async def analyze_derivatives(
                 reason_code="DERIVATIVES_VENUES_UNAVAILABLE",
             ),
         },
+        warnings=deriv_warnings,
     )
 
 
@@ -2678,7 +3114,7 @@ def _comparison(
     change_7d = as_float(quote.get("percent_change_7d"))
     change_30d = as_float(quote.get("percent_change_30d"))
     change_60d = as_float(quote.get("percent_change_60d"))
-    score, tf_count = composite_momentum_score(
+    mom_eval = evaluate_momentum_with_coverage(
         {
             "24h": change_24h,
             "7d": change_7d,
@@ -2705,6 +3141,10 @@ def _comparison(
             as_float(asset.get("circulating_supply")),
             as_float(asset.get("max_supply")),
         ),
+        circulating_vs_total_supply_pct=circulating_vs_total_supply_pct(
+            as_float(asset.get("circulating_supply")),
+            as_float(asset.get("total_supply")),
+        ),
         percent_change_24h=change_24h,
         percent_change_7d=change_7d,
         percent_change_30d=change_30d,
@@ -2721,8 +3161,19 @@ def _comparison(
             change_30d,
             as_float(btc_quote.get("percent_change_30d")),
         ),
-        composite_momentum_score=score,
-        timeframes_available=tf_count,
+        rs_vs_btc_7d_arithmetic_pp=relative_strength(
+            change_7d,
+            as_float(btc_quote.get("percent_change_7d")),
+        ),
+        rs_vs_btc_7d_geometric_pct=geometric_relative_strength(
+            change_7d,
+            as_float(btc_quote.get("percent_change_7d")),
+        ),
+        composite_momentum_score=mom_eval.score,
+        timeframes_available=mom_eval.timeframes_available,
+        momentum_weight_coverage=mom_eval.weight_coverage,
+        momentum_missing_timeframes=list(mom_eval.missing_timeframes),
+        momentum_effective_weights=mom_eval.effective_weights,
         annualized_volatility=annualized_volatility(log_returns(series)),
         max_drawdown=maximum_drawdown(series),
     )
@@ -2739,7 +3190,7 @@ def _momentum_row(
     change_7d = as_float(quote.get("percent_change_7d"))
     change_30d = as_float(quote.get("percent_change_30d"))
     change_60d = as_float(quote.get("percent_change_60d"))
-    score, tf_count = composite_momentum_score(
+    mom_eval = evaluate_momentum_with_coverage(
         {
             "24h": change_24h,
             "7d": change_7d,
@@ -2762,17 +3213,68 @@ def _momentum_row(
         ),
         rs_vs_btc_7d=relative_strength(change_7d, as_float(btc.get("percent_change_7d"))),
         rs_vs_btc_30d=relative_strength(change_30d, as_float(btc.get("percent_change_30d"))),
-        composite_momentum_score=score,
-        timeframes_available=tf_count,
+        rs_vs_btc_7d_arithmetic_pp=relative_strength(
+            change_7d, as_float(btc.get("percent_change_7d"))
+        ),
+        rs_vs_btc_7d_geometric_pct=geometric_relative_strength(
+            change_7d, as_float(btc.get("percent_change_7d"))
+        ),
+        composite_momentum_score=mom_eval.score,
+        timeframes_available=mom_eval.timeframes_available,
+        momentum_weight_coverage=mom_eval.weight_coverage,
+        momentum_missing_timeframes=list(mom_eval.missing_timeframes),
+        momentum_effective_weights=mom_eval.effective_weights,
         acceleration_7d_vs_30d=relative_strength(change_7d, change_30d),
         daily_rate_spread_7d_vs_30d_pct=daily_rate_spread_7d_vs_30d(change_7d, change_30d),
+        compound_daily_rate_spread_7d_vs_30d_pct=compound_daily_rate_spread_7d_vs_30d(
+            change_7d, change_30d
+        ),
     )
+
+
+def _classify_row_market_quality(
+    row: dict[str, object],
+    quote_currency: str,
+) -> tuple[MarketQualityClass, bool]:
+    quote = quote_of(row, quote_currency)
+    vol = as_float(quote.get("volume_24h"))
+    mcap = as_float(quote.get("market_cap"))
+    v_mcap = volume_to_mcap(vol, mcap)
+    if vol is None:
+        return "UNKNOWN_LIQUIDITY", True
+    if vol < DEFAULT_MIN_TRUSTED_VOLUME_24H_USD or (
+        v_mcap is not None and v_mcap < DEFAULT_MIN_TRUSTED_VOL_TO_MCAP
+    ):
+        return "LOW_LIQUIDITY_THIN_BOOK", True
+    return "TRUSTED_LIQUIDITY", False
+
+
+def _statistical_classification(
+    metric: str,
+    direction: str | None,
+    value: float | None,
+) -> str:
+    if metric == "ln_volume_to_mcap":
+        if direction == "HIGH_VOLUME_TO_MCAP":
+            return "STATISTICAL_HIGH_TURNOVER_TAIL"
+        if direction == "LOW_VOLUME_ILLIQUIDITY":
+            return "STATISTICAL_LOW_TURNOVER_TAIL"
+        return "STATISTICAL_TURNOVER_OUTLIER"
+    if value is not None:
+        return (
+            "STATISTICAL_EXTREME_POSITIVE_RETURN"
+            if value > 0
+            else "STATISTICAL_EXTREME_NEGATIVE_RETURN"
+        )
+    return "STATISTICAL_OUTLIER"
 
 
 def _outlier_hits(
     rows: list[dict[str, object]],
     values: list[float | None],
     metric: str,
+    *,
+    quote_currency: str = "USD",
 ) -> list[AnomalyHit]:
     z_scores = standard_zscores(values)
     robust = modified_zscores(values)
@@ -2788,6 +3290,7 @@ def _outlier_hits(
             if metric == "ln_volume_to_mcap"
             else None
         )
+        mq, liq_flag = _classify_row_market_quality(row, quote_currency)
         hits.append(
             AnomalyHit(
                 symbol=str(row.get("symbol") or ""),
@@ -2797,6 +3300,9 @@ def _outlier_hits(
                 z_score=z_score,
                 modified_z_score=modified,
                 direction=direction,
+                statistical_classification=_statistical_classification(metric, direction, value),
+                market_quality=mq,
+                liquidity_flagged=liq_flag,
             )
         )
     return hits
@@ -2845,8 +3351,11 @@ def _is_corrupt_listing_quote(
             and market_cap >= 1_000_000.0
             and volume_24h is not None
             and volume_24h < 1_000.0
-            and change_24h is not None
-            and abs(change_24h) > 100.0
+            and (
+                (change_24h is not None and abs(change_24h) > 100.0)
+                or (change_7d is not None and abs(change_7d) > 1000.0)
+                or (change_30d is not None and abs(change_30d) > 1000.0)
+            )
         ):
             return True
     return False
@@ -2926,6 +3435,13 @@ def _window_return(prices: pd.Series, *, logarithmic: bool) -> float | None:
     return ratio - 1
 
 
+_PERSISTED_HIDDEN_GEM_TOOLS = frozenset(
+    {
+        "list_hidden_gem_candidates",
+        "get_hidden_gem_detail",
+        "get_hidden_gem_quality_stats",
+    }
+)
 _CAPABILITY_TOOLS = (
     "get_market_overview",
     "analyze_market_regime",
@@ -2938,6 +3454,9 @@ _CAPABILITY_TOOLS = (
     "get_historical_performance",
     "analyze_derivatives",
     "get_capabilities",
+    "list_hidden_gem_candidates",
+    "get_hidden_gem_detail",
+    "get_hidden_gem_quality_stats",
 )
 _EXPENSIVE_CAPABILITY_TOOLS = frozenset(
     {"analyze_derivatives", "analyze_sector_rotation", "get_historical_performance"}
@@ -2953,13 +3472,40 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
     tools: list[ToolAvailability] = []
     for name in _CAPABILITY_TOOLS:
         if name == "get_capabilities":
-            tools.append(ToolAvailability(name=name, mode="full"))
+            tools.append(
+                ToolAvailability(
+                    name=name,
+                    mode="full",
+                    execution_kind="internal_snapshot",
+                    requires_scoped_user=False,
+                    reason=(
+                        "Reads the in-process capability and budget snapshot "
+                        "(0 CoinMarketCap credits)."
+                    ),
+                )
+            )
+            continue
+        if name in _PERSISTED_HIDDEN_GEM_TOOLS:
+            tools.append(
+                ToolAvailability(
+                    name=name,
+                    mode="full",
+                    execution_kind="persisted_user_read_only",
+                    requires_scoped_user=True,
+                    reason=(
+                        "Reads persisted user-scoped Hidden Gem scan/outcome records "
+                        "(0 CoinMarketCap credits; requires authenticated user-scoped key; "
+                        "does not trigger a live CoinMarketCap scan)."
+                    ),
+                )
+            )
             continue
         if snap.ledger_status != "ok" or snap.state == "CUTOFF":
             tools.append(
                 ToolAvailability(
                     name=name,
                     mode="fallback",
+                    execution_kind="live_cmc_analytics",
                     reason="Server-key budget is cutoff or the credit ledger is unavailable.",
                 )
             )
@@ -2968,6 +3514,7 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 ToolAvailability(
                     name=name,
                     mode="fallback",
+                    execution_kind="live_cmc_analytics",
                     reason="Emergency budget keeps live misses on the core warmer only.",
                 )
             )
@@ -2976,6 +3523,7 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 ToolAvailability(
                     name=name,
                     mode="fallback",
+                    execution_kind="live_cmc_analytics",
                     reason="Conservation budget keeps this tool on warm cache or a snapshot.",
                 )
             )
@@ -2984,6 +3532,7 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 ToolAvailability(
                     name=name,
                     mode="fallback",
+                    execution_kind="live_cmc_analytics",
                     reason=(
                         "Historical OHLCV is unavailable on the active CoinMarketCap plan "
                         "without caller BYOK."
@@ -2997,6 +3546,7 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 ToolAvailability(
                     name=name,
                     mode="full",
+                    execution_kind="live_cmc_analytics",
                     reason=(
                         "Primary quote and momentum path enabled ('full'); optional 365d "
                         "OHLCV risk sub-fields remain null without caller BYOK."
@@ -3004,7 +3554,13 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 )
             )
         else:
-            tools.append(ToolAvailability(name=name, mode="full"))
+            tools.append(
+                ToolAvailability(
+                    name=name,
+                    mode="full",
+                    execution_kind="live_cmc_analytics",
+                )
+            )
     data_mode = "VERIFIED_SNAPSHOT_FALLBACK" if snap.state == "CUTOFF" else "CACHED"
     data = CapabilitiesData(
         quota_profile=snap.quota_profile,

@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import ConfigDict, Field, field_validator
 
-from app.quant.anomalies import AnomalyDirection
+from app.quant.anomalies import AnomalyDirection, BtcDivergenceType
 from app.quant.screening import MultiHorizonRisk
 from app.schemas.envelope import StrictModel
 
@@ -26,6 +26,7 @@ RotationSignal = Literal[
 ]
 RegimeConfidence = Literal["HIGH", "MEDIUM", "LOW"]
 TaxonomySource = Literal["cmc_category", "listings_tag_fallback"]
+MarketQualityClass = Literal["TRUSTED_LIQUIDITY", "LOW_LIQUIDITY_THIN_BOOK", "UNKNOWN_LIQUIDITY"]
 _SYMBOL = re.compile(r"^[A-Z0-9]{1,20}$")
 SUPPORTED_QUOTE_CURRENCIES: frozenset[str] = frozenset(
     {
@@ -125,6 +126,7 @@ class MarketOverviewData(StrictModel):
     fear_greed_avg_30d: FiniteFloat | None = None
     fear_greed_change_7d: FiniteFloat | None = None
     fear_greed_change_30d: FiniteFloat | None = None
+    historical_context_skew_hours: FiniteFloat | None = None
     btc: QuoteBrief | None = None
     eth: QuoteBrief | None = None
     sol: QuoteBrief | None = None
@@ -169,6 +171,10 @@ class ScanMoversInput(StrictModel):
     limit: int = Field(default=20, ge=1, le=50, strict=True)
     universe_size: int = Field(default=150, ge=10, le=200, strict=True)
     deep_scan: bool = False
+    include_tokenized_equities: bool = False
+    include_leveraged_tokens: bool = False
+    min_trusted_volume_24h_usd: FiniteFloat | None = Field(default=None, ge=0.0)
+    exclude_low_liquidity: bool = False
 
     @field_validator("quote_currency")
     @classmethod
@@ -188,8 +194,15 @@ class MoverRow(StrictModel):
     percent_change_30d: FiniteFloat | None = None
     percent_change_60d: FiniteFloat | None = None
     rs_vs_btc_7d: FiniteFloat | None = None
+    rs_vs_btc_7d_arithmetic_pp: FiniteFloat | None = None
+    rs_vs_btc_7d_geometric_pct: FiniteFloat | None = None
     composite_momentum_score: FiniteFloat | None = None
     timeframes_available: int | None = Field(default=None, ge=0, le=4)
+    momentum_weight_coverage: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
+    momentum_missing_timeframes: list[str] = Field(default_factory=list)
+    momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
+    low_liquidity_flagged: bool | None = None
+    liquidity_warning: str | None = None
     multi_horizon_risk: MultiHorizonRisk | None = Field(
         default=None,
         description=(
@@ -202,6 +215,8 @@ class MoverRow(StrictModel):
 class ScanMoversData(StrictModel):
     quote_currency: str
     rank_by: RankBy
+    benchmark_btc_change_7d_pct: FiniteFloat | None = None
+    benchmark_timestamp: str | None = None
     movers: list[MoverRow]
 
 
@@ -245,6 +260,7 @@ class AssetComparison(StrictModel):
     volume_to_mcap: FiniteFloat | None = None
     fdv_to_mcap_ratio: FiniteFloat | None = None
     circulating_supply_pct: FiniteFloat | None = None
+    circulating_vs_total_supply_pct: FiniteFloat | None = None
     percent_change_24h: FiniteFloat | None = None
     percent_change_7d: FiniteFloat | None = None
     percent_change_30d: FiniteFloat | None = None
@@ -252,14 +268,21 @@ class AssetComparison(StrictModel):
     rs_vs_btc_24h: FiniteFloat | None = None
     rs_vs_btc_7d: FiniteFloat | None = None
     rs_vs_btc_30d: FiniteFloat | None = None
+    rs_vs_btc_7d_arithmetic_pp: FiniteFloat | None = None
+    rs_vs_btc_7d_geometric_pct: FiniteFloat | None = None
     composite_momentum_score: FiniteFloat | None = None
     timeframes_available: int | None = Field(default=None, ge=0, le=4)
+    momentum_weight_coverage: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
+    momentum_missing_timeframes: list[str] = Field(default_factory=list)
+    momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
     annualized_volatility: FiniteFloat | None = None
     max_drawdown: FiniteFloat | None = None
 
 
 class CompareAssetsData(StrictModel):
     quote_currency: str
+    benchmark_btc_change_7d_pct: FiniteFloat | None = None
+    benchmark_timestamp: str | None = None
     assets: list[AssetComparison]
 
 
@@ -299,6 +322,7 @@ class AnalyzeAssetData(StrictModel):
     total_supply: FiniteFloat | None = None
     max_supply: FiniteFloat | None = None
     circulating_supply_pct: FiniteFloat | None = None
+    circulating_vs_total_supply_pct: FiniteFloat | None = None
     tags: list[str] = Field(default_factory=list)
     percent_change_24h: FiniteFloat | None = None
     percent_change_7d: FiniteFloat | None = None
@@ -307,8 +331,15 @@ class AnalyzeAssetData(StrictModel):
     rs_vs_btc_24h: FiniteFloat | None = None
     rs_vs_btc_7d: FiniteFloat | None = None
     rs_vs_btc_30d: FiniteFloat | None = None
+    rs_vs_btc_7d_arithmetic_pp: FiniteFloat | None = None
+    rs_vs_btc_7d_geometric_pct: FiniteFloat | None = None
+    benchmark_btc_change_7d_pct: FiniteFloat | None = None
+    benchmark_timestamp: str | None = None
     composite_momentum_score: FiniteFloat | None = None
     timeframes_available: int | None = Field(default=None, ge=0, le=4)
+    momentum_weight_coverage: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
+    momentum_missing_timeframes: list[str] = Field(default_factory=list)
+    momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
     annualized_volatility: FiniteFloat | None = None
     max_drawdown: FiniteFloat | None = None
     price_performance: list[PricePerformance] = Field(default_factory=list)
@@ -356,8 +387,15 @@ class MomentumRow(StrictModel):
     rs_vs_btc_24h: FiniteFloat | None = None
     rs_vs_btc_7d: FiniteFloat | None = None
     rs_vs_btc_30d: FiniteFloat | None = None
+    rs_vs_btc_7d_arithmetic_pp: FiniteFloat | None = None
+    rs_vs_btc_7d_geometric_pct: FiniteFloat | None = None
+    benchmark_btc_change_7d_pct: FiniteFloat | None = None
+    benchmark_timestamp: str | None = None
     composite_momentum_score: FiniteFloat | None = None
     timeframes_available: int | None = Field(default=None, ge=0, le=4)
+    momentum_weight_coverage: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
+    momentum_missing_timeframes: list[str] = Field(default_factory=list)
+    momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
     acceleration_7d_vs_30d: FiniteFloat | None = Field(
         default=None,
         description="Cumulative 7d minus 30d return spread in percentage points.",
@@ -369,10 +407,19 @@ class MomentumRow(StrictModel):
             "(percent_change_30d / 30) in percentage points per day."
         ),
     )
+    compound_daily_rate_spread_7d_vs_30d_pct: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Compound geometric daily return spread: ((1+r7/100)^(1/7)-1) minus "
+            "((1+r30/100)^(1/30)-1) in percentage points per day."
+        ),
+    )
 
 
 class AnalyzeMomentumData(StrictModel):
     quote_currency: str
+    benchmark_btc_change_7d_pct: FiniteFloat | None = None
+    benchmark_timestamp: str | None = None
     assets: list[MomentumRow]
 
 
@@ -414,6 +461,20 @@ class AnomalyHit(StrictModel):
             "null for metrics where volume-tail direction does not apply."
         ),
     )
+    statistical_classification: str | None = Field(
+        default=None,
+        description=(
+            "Pure statistical outlier classification separate from market quality / tradability."
+        ),
+    )
+    market_quality: MarketQualityClass | None = Field(
+        default=None,
+        description=(
+            "Separate liquidity/tradability tier (TRUSTED_LIQUIDITY, LOW_LIQUIDITY_THIN_BOOK, "
+            "or UNKNOWN_LIQUIDITY); anomalies on thin books are flagged, not silently discarded."
+        ),
+    )
+    liquidity_flagged: bool | None = None
 
 
 class BtcDivergence(StrictModel):
@@ -422,6 +483,9 @@ class BtcDivergence(StrictModel):
     asset_change_24h_pct: FiniteFloat | None = None
     btc_change_24h_pct: FiniteFloat | None = None
     divergence_pct: FiniteFloat | None = None
+    divergence_type: BtcDivergenceType | None = None
+    market_quality: MarketQualityClass | None = None
+    liquidity_flagged: bool | None = None
 
 
 class DetectAnomaliesData(StrictModel):
@@ -448,6 +512,7 @@ class MarketRegimeData(StrictModel):
     fear_greed_change_30d: FiniteFloat | None = None
     signal_conflict: bool = False
     confidence: RegimeConfidence | None = None
+    historical_context_skew_hours: FiniteFloat | None = None
     dominant_signals: list[str] = Field(default_factory=list)
     conflicting_signals: list[str] = Field(default_factory=list)
     rationale: list[str] = Field(default_factory=list)
@@ -611,6 +676,9 @@ class DerivativePairObservation(StrictModel):
     index_basis: FiniteFloat | None = None
     outlier_detected: bool | None = None
     exclusions: list[str] = Field(default_factory=list)
+    cmc_source_exclusions: list[str] = Field(default_factory=list)
+    local_exclusions: list[str] = Field(default_factory=list)
+    included_in_open_interest: bool | None = None
     last_updated: str | None = None
 
 
@@ -658,6 +726,12 @@ class ToolAvailability(StrictModel):
     name: str
     mode: Literal["full", "fallback"]
     reason: str | None = None
+    execution_kind: Literal[
+        "live_cmc_analytics",
+        "internal_snapshot",
+        "persisted_user_read_only",
+    ] | None = None
+    requires_scoped_user: bool = False
 
 
 class CapabilitiesData(StrictModel):
@@ -675,12 +749,105 @@ class DerivativesAnalysisData(StrictModel):
     quote_currency: str
     mode: Literal["derivatives", "spot_stress_proxy"]
     funding_rate: FiniteFloat | None = None
-    open_interest: FiniteFloat | None = None
+    open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Total CoinTrac-included derivative OI across retained non-spot pairs "
+            "(equals clean_open_interest + cmc_excluded_venue_open_interest; equals "
+            "raw_source_open_interest minus locally_excluded_open_interest and "
+            "cmc_outlier_excluded_open_interest)."
+        ),
+    )
+    raw_source_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Raw sum of positive pair open interest across sampled CMC rows before "
+            "CoinTrac local and CMC-outlier exclusions."
+        ),
+    )
+    sampled_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description="Alias of open_interest retained for backward compatibility.",
+    )
+    clean_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Retained derivative OI from venues without CMC price/volume exclusion "
+            "flags (legacy name; filters by CMC venue flags, not dislocation checks)."
+        ),
+    )
+    cmc_excluded_venue_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Retained derivative OI on venues where CMC flagged is_cmc_excluded for "
+            "price/volume/ranking; included in open_interest (CMC price/volume flags "
+            "do not invalidate OI by themselves)."
+        ),
+    )
+    cmc_excluded_venue_oi_share_pct: FiniteFloat | None = Field(
+        default=None,
+        description="Share of included open_interest residing on CMC-flagged venues.",
+    )
+    locally_excluded_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "OI excluded locally by CoinTrac comparability/quality filters "
+            "(spot pairs, mixed underlying, duplicate venue contracts, or price dislocation)."
+        ),
+    )
+    cmc_outlier_excluded_open_interest: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "OI from pairs flagged outlier_detected=True by CoinMarketCap and excluded "
+            "by CoinTrac from included open_interest."
+        ),
+    )
     liquidations_24h: FiniteFloat | None = None
     market_pair_count: int | None = Field(default=None, ge=0)
     sampled_pair_count: int | None = Field(default=None, ge=0)
     open_interest_pairs_included: int | None = Field(default=None, ge=0)
-    outlier_pairs_excluded: int | None = Field(default=None, ge=0)
+    included_pair_count: int | None = Field(default=None, ge=0)
+    clean_oi_pair_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Included pairs on venues without CMC price/volume exclusion flags.",
+    )
+    cmc_excluded_venue_pair_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Included pairs on venues flagged by CMC for price/volume exclusions.",
+    )
+    locally_excluded_pair_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Pairs excluded locally by CoinTrac filters.",
+    )
+    cmc_outlier_excluded_pair_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Pairs excluded due to CMC pair-level outlier_detected flag.",
+    )
+    excluded_pair_count: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Total pairs excluded from open_interest "
+            "(locally_excluded_pair_count + cmc_outlier_excluded_pair_count)."
+        ),
+    )
+    outlier_pairs_excluded: int | None = Field(
+        default=None,
+        ge=0,
+        description="Alias of excluded_pair_count retained for backward compatibility.",
+    )
+    sample_limit: int | None = Field(default=None, ge=0)
+    sample_selection_method: str | None = None
+    earliest_pair_timestamp: str | None = None
+    latest_pair_timestamp: str | None = None
+    pair_timestamp_spread_seconds: float | None = Field(default=None, ge=0.0)
+    venues_timestamp: str | None = None
+    venues_vs_pairs_skew_minutes: float | None = Field(default=None, ge=0.0)
+    timestamp_warning: str | None = None
     market_pairs: list[DerivativePairObservation] = Field(default_factory=list)
     market_wide_liquidations: MarketWideLiquidationsContext | None = None
     derivatives_venues: DerivativesVenuesContext | None = None

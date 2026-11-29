@@ -113,6 +113,7 @@ _STALE_HEARTBEAT_SECONDS = 300
 _HISTORICAL_DAILY_CACHE_TTL = 14400
 _HISTORICAL_1H_CACHE_TTL = 3600
 _METADATA_MAX_AGE_DAYS = 14
+DEFAULT_HIDDEN_GEM_STALE_HOURS = 6.0
 
 
 def get_hidden_gem_store() -> HiddenGemStore:
@@ -1897,6 +1898,50 @@ class HiddenGemService:
             return None
         return ScanRunSummary(**self._scan_summary_fields(updated))
 
+    async def _resolve_effective_run_id(
+        self,
+        user_id: str,
+        *,
+        run_id: str | None,
+        latest_run_only: bool,
+    ) -> str | None:
+        if run_id is not None or not latest_run_only:
+            return run_id
+        scans = await self.store.list_scans(user_id, limit=50)
+        for scan in scans:
+            if str(scan.get("status") or "").upper() == "COMPLETED" and scan.get("id"):
+                return str(scan["id"])
+        return None
+
+    @staticmethod
+    def _deduplicate_candidate_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        best_by_asset: dict[str, dict[str, object]] = {}
+        ordered_keys: list[str] = []
+        for row in rows:
+            asset_key = str(
+                row.get("canonical_provider_id") or row.get("asset_id") or row.get("id")
+            )
+            score = as_float(row.get("adjusted_score"))
+            score_val = score if score is not None else float("-inf")
+            existing = best_by_asset.get(asset_key)
+            if existing is None:
+                best_by_asset[asset_key] = row
+                ordered_keys.append(asset_key)
+            else:
+                existing_score = as_float(existing.get("adjusted_score"))
+                existing_val = existing_score if existing_score is not None else float("-inf")
+                if score_val > existing_val:
+                    best_by_asset[asset_key] = row
+        deduped = [best_by_asset[k] for k in ordered_keys]
+        deduped.sort(
+            key=lambda r: (
+                as_float(r.get("adjusted_score")) is not None,
+                as_float(r.get("adjusted_score")) or float("-inf"),
+            ),
+            reverse=True,
+        )
+        return deduped
+
     async def list_candidates(
         self,
         user_id: str,
@@ -1908,9 +1953,33 @@ class HiddenGemService:
         classification: str | None = None,
         eligibility: str | None = None,
         run_id: str | None = None,
+        latest_run_only: bool = True,
+        deduplicate_by_asset: bool = True,
         limit: int = 50,
         offset: int = 0,
     ) -> list[CandidateSummary]:
+        effective_run_id = await self._resolve_effective_run_id(
+            user_id,
+            run_id=run_id,
+            latest_run_only=latest_run_only,
+        )
+        if deduplicate_by_asset:
+            raw_rows = await self.store.list_candidates(
+                user_id,
+                track=track,
+                horizon=horizon,
+                min_score=min_score,
+                confidence=confidence,
+                classification=classification,
+                eligibility=eligibility,
+                run_id=effective_run_id,
+                limit=max(200, offset + limit + 50),
+                offset=0,
+            )
+            deduped = self._deduplicate_candidate_rows(raw_rows)
+            sliced = deduped[offset : offset + limit]
+            return [CandidateSummary(**self._candidate_summary_fields(r)) for r in sliced]
+
         rows = await self.store.list_candidates(
             user_id,
             track=track,
@@ -1919,7 +1988,7 @@ class HiddenGemService:
             confidence=confidence,
             classification=classification,
             eligibility=eligibility,
-            run_id=run_id,
+            run_id=effective_run_id,
             limit=limit,
             offset=offset,
         )
@@ -2164,13 +2233,22 @@ class HiddenGemService:
         for (version, row_track, tier), items in sorted(grouped.items()):
             ret_7d_vals = [
                 val
-                for val in (as_float(i.get("ret_7d") or i.get("return_7d")) for i in items)
+                for val in (
+                    as_float(
+                        i["ret_7d"] if i.get("ret_7d") is not None else i.get("return_7d")
+                    )
+                    for i in items
+                )
                 if val is not None
             ]
             rel_btc_vals = [
                 val
                 for val in (
-                    as_float(i.get("rel_btc_7d") or i.get("relative_btc_return_7d"))
+                    as_float(
+                        i["rel_btc_7d"]
+                        if i.get("rel_btc_7d") is not None
+                        else i.get("relative_btc_return_7d")
+                    )
                     for i in items
                 )
                 if val is not None
@@ -2178,7 +2256,11 @@ class HiddenGemService:
             mae_vals = [
                 val
                 for val in (
-                    as_float(i.get("mae_30d") or i.get("max_adverse_excursion_30d"))
+                    as_float(
+                        i["mae_30d"]
+                        if i.get("mae_30d") is not None
+                        else i.get("max_adverse_excursion_30d")
+                    )
                     for i in items
                 )
                 if val is not None
@@ -2213,34 +2295,81 @@ class HiddenGemService:
         *,
         evidence_writer: EvidenceWriter | None = None,
     ) -> EvidenceEnvelope[HiddenGemCandidatesData]:
-        fetched = await self.list_candidates(
+        effective_run_id = await self._resolve_effective_run_id(
             user_id,
-            track=params.track,
-            horizon=params.horizon,
-            min_score=params.min_score,
-            confidence=params.confidence,
-            classification=params.classification,
-            eligibility=params.eligibility,
             run_id=params.run_id,
-            limit=params.limit + 1,
-            offset=params.offset,
+            latest_run_only=params.latest_run_only,
         )
-        has_more = len(fetched) > params.limit
-        items = fetched[: params.limit]
+        if params.deduplicate_by_asset:
+            raw_rows = await self.store.list_candidates(
+                user_id,
+                track=params.track,
+                horizon=params.horizon,
+                min_score=params.min_score,
+                confidence=params.confidence,
+                classification=params.classification,
+                eligibility=params.eligibility,
+                run_id=effective_run_id,
+                limit=max(200, params.offset + params.limit + 50),
+                offset=0,
+            )
+            deduped = self._deduplicate_candidate_rows(raw_rows)
+            unique_asset_count: int | None = len(deduped)
+            has_more = len(deduped) > params.offset + params.limit
+            items = [
+                CandidateSummary(**self._candidate_summary_fields(r))
+                for r in deduped[params.offset : params.offset + params.limit]
+            ]
+        else:
+            unique_asset_count = None
+            fetched = await self.list_candidates(
+                user_id,
+                track=params.track,
+                horizon=params.horizon,
+                min_score=params.min_score,
+                confidence=params.confidence,
+                classification=params.classification,
+                eligibility=params.eligibility,
+                run_id=effective_run_id,
+                latest_run_only=False,
+                deduplicate_by_asset=False,
+                limit=params.limit + 1,
+                offset=params.offset,
+            )
+            has_more = len(fetched) > params.limit
+            items = fetched[: params.limit]
+
         filters = {
             k: v
-            for k, v in params.model_dump(exclude={"limit", "offset"}).items()
+            for k, v in params.model_dump(
+                exclude={"limit", "offset", "latest_run_only", "deduplicate_by_asset"}
+            ).items()
             if v is not None
         }
+        now = self.deps.now()
         timestamps = [
             ts
             for ts in (parse_timestamp(c.source_timestamp or c.created_at) for c in items)
             if ts is not None
         ]
+        snapshot_age_hours: float | None = None
+        freshness_override: Freshness | None = None
+        warnings: list[str] = []
+        if timestamps:
+            latest_ts = max(timestamps)
+            ref = latest_ts if latest_ts.tzinfo is not None else latest_ts.replace(tzinfo=UTC)
+            current = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
+            snapshot_age_hours = round(max(0.0, (current - ref).total_seconds()) / 3600.0, 2)
+            if snapshot_age_hours > DEFAULT_HIDDEN_GEM_STALE_HOURS:
+                warnings.append("STALE_PERSISTED_SNAPSHOT")
+                freshness_override = Freshness.STALE
+
         cmc_ids = _extract_cmc_ids(c.canonical_provider_id for c in items)
         limitations = [
             "Reads persisted Hidden Gem scan candidates for this account; "
-            "does not trigger a live CoinMarketCap scan."
+            "does not trigger a live CoinMarketCap scan.",
+            "Liquidity confidence uses volume/market-cap PROXY metrics rather than live "
+            "order-book depth; rs_btc_7d uses geometric excess return ((1+r_asset)/(1+r_btc)-1).",
         ]
         missing_any = any(c.missing_components for c in items)
         if not items:
@@ -2250,7 +2379,12 @@ class HiddenGemService:
                 "One or more candidates had missing optional indicators; "
                 "inspect valid_weight_coverage and missing_components."
             )
-        status = EvidenceStatus.PARTIAL if missing_any else EvidenceStatus.OK
+        if snapshot_age_hours is not None and snapshot_age_hours > DEFAULT_HIDDEN_GEM_STALE_HOURS:
+            limitations.append(
+                f"Persisted Hidden Gem snapshot is {snapshot_age_hours:.2f}h old "
+                f"(exceeds {DEFAULT_HIDDEN_GEM_STALE_HOURS:.1f}h freshness SLA)."
+            )
+        status = EvidenceStatus.PARTIAL if (missing_any or bool(warnings)) else EvidenceStatus.OK
         summary = (
             f"Returned {len(items)} persisted hidden gem candidate(s)"
             + (f" starting at offset {params.offset}." if params.offset else ".")
@@ -2273,6 +2407,7 @@ class HiddenGemService:
                 )
             ]
         )
+        score_ver = items[0].score_version if items else HIDDEN_GEM_SCORE_VERSION
         return await self._build_mcp_envelope(
             tool="list_hidden_gem_candidates",
             status=status,
@@ -2283,12 +2418,27 @@ class HiddenGemService:
                 limit=params.limit,
                 offset=params.offset,
                 has_more=has_more,
+                latest_run_id=effective_run_id,
+                latest_run_only=params.latest_run_only,
+                deduplicated=params.deduplicate_by_asset,
+                unique_asset_count=unique_asset_count,
+                snapshot_age_hours=snapshot_age_hours,
                 filters=filters,
             ),
-            metrics=["adjusted_score", "valid_weight_coverage", "rs_btc_7d"],
+            metrics=["adjusted_score", "valid_weight_coverage", "rs_btc_7d_geometric_pct"],
             window="persisted_scan_candidates",
+            methodology_version=score_ver,
+            methodology_parameters={
+                "liquidity_mode": "PROXY",
+                "rs_btc_7d_formula": "geometric_excess_pct",
+                "latest_run_only": params.latest_run_only,
+                "deduplicate_by_asset": params.deduplicate_by_asset,
+                "stale_sla_hours": DEFAULT_HIDDEN_GEM_STALE_HOURS,
+            },
             asset_cmc_ids=cmc_ids,
             timestamps=timestamps,
+            freshness_override=freshness_override,
+            warnings=warnings,
             limitations=limitations,
             agent_actions=actions,
             evidence_writer=evidence_writer,
@@ -2385,34 +2535,79 @@ class HiddenGemService:
             score_version=params.score_version,
         )
         raw_checkpoints = await self.store.list_outcome_checkpoints(user_id)
+        matched_checkpoints = [
+            cp
+            for cp in raw_checkpoints
+            if (not params.track or cp.get("discovery_track") == params.track)
+            and (not params.score_version or cp.get("score_version") == params.score_version)
+        ]
         timestamps = [
             ts
             for ts in (
                 parse_timestamp(
                     str(cp.get("last_evaluated_at") or cp.get("entry_observed_at") or "")
                 )
-                for cp in raw_checkpoints
-                if (not params.track or cp.get("discovery_track") == params.track)
-                and (not params.score_version or cp.get("score_version") == params.score_version)
+                for cp in matched_checkpoints
             )
             if ts is not None
         ]
         filters = {k: v for k, v in params.model_dump().items() if v is not None}
         total_tracked = sum(row.total_tracked for row in rows)
         evaluated_7d_total = sum(row.evaluated_7d for row in rows)
+        invalidated_count = sum(1 for cp in matched_checkpoints if cp.get("invalidated_at"))
+        pending_7d_count = sum(
+            1
+            for cp in matched_checkpoints
+            if cp.get("ret_7d") is None
+            and cp.get("return_7d") is None
+            and not cp.get("invalidated_at")
+        )
+        if total_tracked == 0:
+            outcome_status_note = (
+                "No hidden gem outcome checkpoints exist for the supplied filters."
+            )
+        elif evaluated_7d_total == 0:
+            outcome_status_note = (
+                f"All {total_tracked} tracked checkpoint(s) are pending T+7d maturity "
+                f"({pending_7d_count} pending, {invalidated_count} invalidated); "
+                "outcome metrics are null (not 0%)."
+            )
+        else:
+            outcome_status_note = (
+                f"{evaluated_7d_total} of {total_tracked} checkpoint(s) matured at T+7d "
+                f"({pending_7d_count} pending, {invalidated_count} invalidated)."
+            )
         limitations = [
             "Aggregates forward outcome checkpoints stored for this account without calling "
-            "CoinMarketCap."
+            "CoinMarketCap; positive_7d_rate uses matured non-invalidated evaluated_7d "
+            "checkpoints as its denominator rather than total_tracked."
         ]
+        outcome_warnings: list[str] = []
+        if invalidated_count > 0:
+            outcome_warnings.append(
+                f"SURVIVORSHIP_AND_INCOMPLETE_WINDOW_CAVEAT: {invalidated_count} invalidated "
+                "checkpoint(s) excluded from matured evaluated_7d denominator."
+            )
+            limitations.append(
+                f"Survivorship/attrition caveat: {invalidated_count} tracked checkpoint(s) were "
+                "invalidated before T+7d maturity and excluded from the "
+                f"evaluated_7d={evaluated_7d_total} outcome denominator."
+            )
+        elif pending_7d_count > 0 and evaluated_7d_total > 0:
+            limitations.append(
+                f"Incomplete evaluation window: {pending_7d_count} checkpoint(s) remain pending "
+                f"T+7d maturity and are excluded from evaluated_7d={evaluated_7d_total}."
+            )
         if not rows:
             status = EvidenceStatus.INSUFFICIENT_DATA
             limitations.append("No hidden gem outcome checkpoints exist for the supplied filters.")
-        elif evaluated_7d_total == 0:
+        elif evaluated_7d_total == 0 or invalidated_count > 0:
             status = EvidenceStatus.PARTIAL
-            limitations.append(
-                "Tracked candidates exist, but 7-day forward return checkpoints "
-                "have not matured yet."
-            )
+            if evaluated_7d_total == 0:
+                limitations.append(
+                    "Tracked candidates exist, but 7-day forward return checkpoints "
+                    "have not matured yet (pending maturity, not 0% accuracy)."
+                )
         else:
             status = EvidenceStatus.OK
         return await self._build_mcp_envelope(
@@ -2420,18 +2615,32 @@ class HiddenGemService:
             status=status,
             summary=(
                 f"Aggregated {total_tracked} tracked hidden gem outcome checkpoint(s) across "
-                f"{len(rows)} group(s)."
+                f"{len(rows)} group(s) ({evaluated_7d_total} matured 7d, "
+                f"{pending_7d_count} pending)."
             ),
             data=HiddenGemQualityStatsData(
                 rows=rows,
                 total_groups=len(rows),
                 total_tracked=total_tracked,
+                pending_7d_count=pending_7d_count,
+                matured_evaluated_7d_count=evaluated_7d_total,
+                invalidated_count=invalidated_count,
+                outcome_status_note=outcome_status_note,
                 filters=filters,
             ),
             metrics=["positive_7d_rate", "avg_rel_btc_7d", "mean_mae_30d"],
             window="T+1d to T+30d forward checkpoints",
+            methodology_version=HIDDEN_GEM_SCORE_VERSION,
+            methodology_parameters={
+                "outcome_denominator": "matured_non_invalidated_evaluated_7d",
+                "total_tracked": total_tracked,
+                "evaluated_7d": evaluated_7d_total,
+                "pending_7d_count": pending_7d_count,
+                "invalidated_count": invalidated_count,
+            },
             asset_cmc_ids=[],
             timestamps=timestamps,
+            warnings=outcome_warnings,
             limitations=limitations,
             agent_actions=[
                 AgentAction(
@@ -2455,18 +2664,28 @@ class HiddenGemService:
         timestamps: list[datetime],
         limitations: list[str],
         agent_actions: list[AgentAction],
+        methodology_version: str | None = None,
+        methodology_parameters: dict[str, object] | None = None,
+        warnings: list[str] | None = None,
+        freshness_override: Freshness | None = None,
         evidence_writer: EvidenceWriter | None = None,
     ) -> EvidenceEnvelope[T]:
         now = self.deps.now()
         clean_limits = dedupe_limitations(limitations)
         evidence_id = new_evidence_id()
         source_timestamps = {"latest_record": max(timestamps)} if timestamps else {}
-        freshness = _record_freshness(max(timestamps) if timestamps else None, now)
+        freshness = (
+            freshness_override
+            if freshness_override is not None
+            else _record_freshness(max(timestamps) if timestamps else None, now)
+        )
         writer = evidence_writer if evidence_writer is not None else SupabaseEvidenceWriter()
         methodology = {
+            "version": methodology_version,
             "metrics": metrics,
             "observation_window": window,
             "annualization_basis": "365d",
+            "parameters": methodology_parameters,
         }
         try:
             await writer.persist(
@@ -2495,9 +2714,11 @@ class HiddenGemService:
             summary=summary,
             data=data,
             methodology=MethodologyMeta(
+                version=methodology_version,
                 metrics=metrics,
                 observation_window=window,
                 annualization_basis="365d",
+                parameters=methodology_parameters,
             ),
             evidence=EvidenceMeta(
                 evidence_id=evidence_id,
@@ -2509,6 +2730,7 @@ class HiddenGemService:
                 cmc_credit_cost=0,
                 cache_hit=True,
             ),
+            warnings=warnings or [],
             limitations=clean_limits,
             agent_actions=agent_actions,
         )
@@ -2863,6 +3085,8 @@ class HiddenGemService:
             "return_24h": as_float(row.get("return_24h")),
             "return_7d": as_float(row.get("return_7d")),
             "rs_btc_7d": as_float(row.get("rs_btc_7d")),
+            "rs_btc_7d_geometric_pct": as_float(row.get("rs_btc_7d")),
+            "rs_btc_7d_arithmetic_pp": as_float(row.get("rs_btc_7d_arithmetic_pp")),
             "raw_score": as_float(row.get("raw_score")),
             "adjusted_score": as_float(row.get("adjusted_score")),
             "valid_weight_coverage": float(as_float(row.get("valid_weight_coverage")) or 0.0),

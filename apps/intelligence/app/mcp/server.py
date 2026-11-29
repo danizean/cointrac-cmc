@@ -390,6 +390,43 @@ async def scan_market_movers(
             ),
         ),
     ] = False,
+    include_tokenized_equities: Annotated[
+        bool,
+        Field(
+            description=(
+                "Optional opt-in flag to include tokenized equity/ETF RWA listings in mover "
+                "rankings. Default: false (excluded under universe_policy_v2)."
+            ),
+        ),
+    ] = False,
+    include_leveraged_tokens: Annotated[
+        bool,
+        Field(
+            description=(
+                "Optional opt-in flag to include leveraged tokens in mover rankings. "
+                "Default: false (excluded under universe_policy_v2)."
+            ),
+        ),
+    ] = False,
+    min_trusted_volume_24h_usd: Annotated[
+        float | None,
+        Field(
+            description=(
+                "Threshold in quote currency below which assets receive a low_liquidity_flagged "
+                "warning (default: 100000 USD when omitted)."
+            ),
+            ge=0,
+        ),
+    ] = None,
+    exclude_low_liquidity: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true, exclude low-liquidity flagged assets (below "
+                "min_trusted_volume_24h_usd or min_trusted_vol_to_mcap) from mover rankings."
+            ),
+        ),
+    ] = False,
 ) -> EvidenceEnvelope[ScanMoversData]:
     """Rule-based mover screen."""
     params = _build_input(
@@ -406,6 +443,10 @@ async def scan_market_movers(
         limit=limit,
         universe_size=universe_size,
         deep_scan=deep_scan,
+        include_tokenized_equities=include_tokenized_equities,
+        include_leveraged_tokens=include_leveraged_tokens,
+        min_trusted_volume_24h_usd=min_trusted_volume_24h_usd,
+        exclude_low_liquidity=exclude_low_liquidity,
     )
     return await _tracked(  # type: ignore[return-value]
         "scan_market_movers", workflows.scan_market_movers(params, deps=_deps)
@@ -766,6 +807,24 @@ async def list_hidden_gem_candidates(
         str | None,
         Field(description="Optional scan run UUID to restrict results to a single scan."),
     ] = None,
+    latest_run_only: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true (default) and run_id is omitted, restrict results to the user's "
+                "latest completed scan run."
+            ),
+        ),
+    ] = True,
+    deduplicate_by_asset: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true (default), deduplicate multiple track/horizon rows per asset by "
+                "keeping the highest adjusted_score view."
+            ),
+        ),
+    ] = True,
     limit: Annotated[
         int,
         Field(
@@ -791,6 +850,8 @@ async def list_hidden_gem_candidates(
         classification=classification,
         eligibility=eligibility,
         run_id=run_id,
+        latest_run_only=latest_run_only,
+        deduplicate_by_asset=deduplicate_by_asset,
         limit=limit,
         offset=offset,
     )

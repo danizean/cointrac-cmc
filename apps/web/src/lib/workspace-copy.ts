@@ -34,7 +34,8 @@ const COPY = {
     derivativesBody:
       "Check sampled perp-pair open interest, funding rates, and spot-stress proxies (venue aggregates are market-wide context).",
     historicalBody: "Review daily closing prices, volatility, beta, and max drawdown.",
-    mcpNote: "These pages call the 10 REST tools. The MCP server also exposes get_capabilities. This page does not prove the public MCP host is reachable.",
+    mcpNote:
+      "These pages call the 10 core REST tools. The MCP server exposes 14 tools (10 core, get_capabilities, and 3 read-only Hidden Gem Discovery tools). This page does not prove the public MCP host is reachable.",
   },
   id: {
     product: "Intelijen",
@@ -69,7 +70,8 @@ const COPY = {
     derivativesBody:
       "Lihat open interest pair perp tersampel, funding rate, dan proksi tekanan spot (agregat bursa bersifat konteks pasar menyeluruh).",
     historicalBody: "Lihat harga penutupan harian, volatilitas, beta, dan penurunan maksimum.",
-    mcpNote: "Halaman ini memanggil 10 tool REST. Server MCP juga menyediakan get_capabilities. Halaman ini tidak membuktikan host MCP publik dapat dihubungi.",
+    mcpNote:
+      "Halaman ini memanggil 10 tool REST inti. Server MCP menyediakan 14 tool (10 tool inti, get_capabilities, dan 3 tool Hidden Gem Discovery read-only). Halaman ini tidak membuktikan host MCP publik dapat dihubungi.",
   },
 } as const;
 

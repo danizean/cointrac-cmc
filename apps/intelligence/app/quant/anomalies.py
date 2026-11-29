@@ -1,17 +1,32 @@
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 
 MIN_ANOMALY_SAMPLE = 5
-ANOMALY_METHODOLOGY_VERSION = "anomaly_mad_v1"
+ANOMALY_METHODOLOGY_VERSION = "anomaly_mad_v2"
+DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT = 8.0
+DEFAULT_SAME_DIRECTION_TAIL_THRESHOLD_PCT = 20.0
 AnomalyDirection = Literal[
     "HIGH_VOLUME_TO_MCAP",
     "LOW_VOLUME_ILLIQUIDITY",
     "NOT_DIRECTIONAL",
     "INSUFFICIENT_DATA",
 ]
+BtcDivergenceType = Literal[
+    "OUTPERFORM_OPPOSITE",
+    "UNDERPERFORM_OPPOSITE",
+    "TAIL_OUTPERFORM",
+    "TAIL_UNDERPERFORM",
+]
+
+
+@dataclass(frozen=True)
+class BtcDivergenceClassification:
+    divergence_pct: float
+    divergence_type: BtcDivergenceType
 
 
 def classify_volume_anomaly_direction(
@@ -61,12 +76,51 @@ def modified_zscores(values: Sequence[float | None]) -> list[float | None]:
     return scores
 
 
+def classify_btc_divergence(
+    asset_change_24h: float | None,
+    btc_change_24h: float | None,
+    *,
+    opposite_threshold_pct: float = DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
+    tail_threshold_pct: float = DEFAULT_SAME_DIRECTION_TAIL_THRESHOLD_PCT,
+) -> BtcDivergenceClassification | None:
+    """Detect opposite-sign decoupling and extreme same-direction relative performance tails."""
+    if not _finite(asset_change_24h) or not _finite(btc_change_24h):
+        return None
+    assert asset_change_24h is not None and btc_change_24h is not None
+    diff = asset_change_24h - btc_change_24h
+    abs_diff = abs(diff)
+    opposite = (
+        asset_change_24h != 0.0
+        and btc_change_24h != 0.0
+        and math.copysign(1, asset_change_24h) != math.copysign(1, btc_change_24h)
+    )
+    if opposite and abs_diff >= opposite_threshold_pct:
+        kind: BtcDivergenceType = "OUTPERFORM_OPPOSITE" if diff > 0 else "UNDERPERFORM_OPPOSITE"
+        return BtcDivergenceClassification(divergence_pct=diff, divergence_type=kind)
+    if abs_diff >= tail_threshold_pct:
+        kind = "TAIL_OUTPERFORM" if diff > 0 else "TAIL_UNDERPERFORM"
+        return BtcDivergenceClassification(divergence_pct=diff, divergence_type=kind)
+    return None
+
+
 def btc_divergence(
     asset_change_24h: float | None,
     btc_change_24h: float | None,
     *,
-    threshold_pct: float = 8.0,
+    threshold_pct: float = DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
+    tail_threshold_pct: float = DEFAULT_SAME_DIRECTION_TAIL_THRESHOLD_PCT,
+    include_same_direction_tail: bool = False,
 ) -> bool:
+    if include_same_direction_tail:
+        return (
+            classify_btc_divergence(
+                asset_change_24h,
+                btc_change_24h,
+                opposite_threshold_pct=threshold_pct,
+                tail_threshold_pct=tail_threshold_pct,
+            )
+            is not None
+        )
     if not _finite(asset_change_24h) or not _finite(btc_change_24h):
         return False
     if asset_change_24h == 0 or btc_change_24h == 0:

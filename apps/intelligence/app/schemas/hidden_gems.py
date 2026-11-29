@@ -104,6 +104,8 @@ class CandidateSummary(StrictModel):
     return_24h: float | None = None
     return_7d: float | None = None
     rs_btc_7d: float | None = None
+    rs_btc_7d_geometric_pct: float | None = None
+    rs_btc_7d_arithmetic_pp: float | None = None
     raw_score: float | None = None
     adjusted_score: float | None = None
     valid_weight_coverage: float
@@ -294,6 +296,8 @@ class HiddenGemCandidatesInput(StrictModel):
     classification: str | None = Field(default=None, min_length=1, max_length=64)
     eligibility: str | None = Field(default=None, min_length=1, max_length=64)
     run_id: str | None = Field(default=None, min_length=1, max_length=128)
+    latest_run_only: bool = True
+    deduplicate_by_asset: bool = True
     limit: int = Field(default=50, ge=1, le=200, strict=True)
     offset: int = Field(default=0, ge=0, strict=True)
 
@@ -335,6 +339,11 @@ class HiddenGemCandidatesData(StrictModel):
     limit: int = Field(ge=1)
     offset: int = Field(ge=0)
     has_more: bool = False
+    latest_run_id: str | None = None
+    latest_run_only: bool = False
+    deduplicated: bool = False
+    unique_asset_count: int | None = None
+    snapshot_age_hours: float | None = None
     filters: dict[str, object] = Field(default_factory=dict)
 
 
@@ -351,4 +360,8 @@ class HiddenGemQualityStatsData(StrictModel):
     rows: list[QualityStatsRow] = Field(default_factory=list)
     total_groups: int = Field(ge=0)
     total_tracked: int = Field(ge=0)
+    pending_7d_count: int = Field(default=0, ge=0)
+    matured_evaluated_7d_count: int = Field(default=0, ge=0)
+    invalidated_count: int = Field(default=0, ge=0)
+    outcome_status_note: str | None = None
     filters: dict[str, object] = Field(default_factory=dict)

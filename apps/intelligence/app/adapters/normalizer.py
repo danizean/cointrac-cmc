@@ -326,6 +326,118 @@ class ParsedDerivatives:
     market_pairs: list[dict[str, object]]
     is_v5_nested: bool
     limitations: list[str]
+    clean_open_interest: float | None = None
+    clean_oi_pair_count: int = 0
+    cmc_excluded_venue_open_interest: float | None = None
+    cmc_excluded_venue_pair_count: int = 0
+    cmc_excluded_venue_oi_share_pct: float | None = None
+    locally_excluded_open_interest: float | None = None
+    locally_excluded_pair_count: int = 0
+    cmc_outlier_excluded_open_interest: float | None = None
+    cmc_outlier_excluded_pair_count: int = 0
+    raw_source_open_interest: float | None = None
+    earliest_pair_timestamp: str | None = None
+    latest_pair_timestamp: str | None = None
+    pair_timestamp_spread_seconds: float | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+DEFAULT_MAX_PRICE_DEVIATION_PCT = 0.05
+DEFAULT_MAX_INDEX_BASIS_ABS = 0.02
+DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS = 600.0
+DEFAULT_MIN_COMPARABILITY_GROUP_SIZE = 3
+DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES = 10.0
+
+
+def _pair_base_asset(pair_symbol: str | None) -> str | None:
+    if not pair_symbol or "/" not in pair_symbol:
+        return None
+    base_part = pair_symbol.split("/", 1)[0].strip().upper()
+    return base_part or None
+
+
+def _pair_quote_asset(pair_symbol: str | None) -> str | None:
+    if not pair_symbol or "/" not in pair_symbol:
+        return None
+    parts = pair_symbol.split("/", 1)
+    quote_part = parts[1].strip().upper()
+    return quote_part or None
+
+
+def _comparability_group_key(
+    obs: Mapping[str, object],
+    target_currency: str,
+) -> tuple[str, str, str, str, str, str] | None:
+    category = str(obs.get("category") or "").strip().lower()
+    pair_sym_raw = obs.get("market_pair_symbol")
+    pair_sym = pair_sym_raw if isinstance(pair_sym_raw, str) else None
+    base_asset = _pair_base_asset(pair_sym) or ""
+    pair_quote = _pair_quote_asset(pair_sym)
+    convert_sym = str(obs.get("quote_currency") or target_currency).strip().upper()
+    settlement_sym = str(
+        obs.get("_settlement_currency") or obs.get("settlement_currency") or ""
+    ).strip().upper()
+    mult_raw = (
+        obs.get("_contract_multiplier")
+        if obs.get("_contract_multiplier") is not None
+        else obs.get("contract_multiplier")
+    )
+    mult_key = (
+        f"{float(mult_raw):.6g}"
+        if isinstance(mult_raw, (int, float)) and not isinstance(mult_raw, bool) and mult_raw > 0
+        else "1"
+    )
+    if not category or not pair_quote or not convert_sym:
+        return None
+    return (category, base_asset, pair_quote, convert_sym, settlement_sym, mult_key)
+
+
+def _median_float(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    return 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
+def _comparable_group_medians(
+    observations: list[dict[str, object]],
+    *,
+    target_currency: str,
+    max_skew_seconds: float,
+    min_group_size: int,
+) -> dict[tuple[str, str, str, str, str, str], tuple[float, float]]:
+    """Compute reference (median_price, median_epoch) per strictly comparable contract group."""
+    buckets: dict[tuple[str, str, str, str, str, str], list[tuple[float, float]]] = {}
+    for obs in observations:
+        if obs.get("outlier_detected") is True:
+            continue
+        group_key = _comparability_group_key(obs, target_currency)
+        price = obs.get("price")
+        parsed_ts = _parse_time(obs.get("last_updated"))
+        if (
+            group_key is None
+            or not isinstance(price, (int, float))
+            or isinstance(price, bool)
+            or not math.isfinite(price)
+            or price <= 0.0
+            or parsed_ts is None
+        ):
+            continue
+        buckets.setdefault(group_key, []).append((float(price), parsed_ts.timestamp()))
+
+    medians: dict[tuple[str, str, str, str, str, str], tuple[float, float]] = {}
+    for key, entries in buckets.items():
+        if len(entries) < min_group_size:
+            continue
+        ts_median = _median_float([ts for _, ts in entries])
+        sync_prices = [
+            price for price, ts in entries if abs(ts - ts_median) <= max_skew_seconds
+        ]
+        if len(sync_prices) < min_group_size:
+            continue
+        medians[key] = (_median_float(sync_prices), ts_median)
+    return medians
 
 
 def parse_derivatives_pairs(
@@ -334,6 +446,11 @@ def parse_derivatives_pairs(
     *,
     expected_symbol: str | None = None,
     expected_cmc_id: int | None = None,
+    max_price_deviation_pct: float = DEFAULT_MAX_PRICE_DEVIATION_PCT,
+    max_index_basis_abs: float = DEFAULT_MAX_INDEX_BASIS_ABS,
+    max_comparability_skew_seconds: float = DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS,
+    min_comparability_group_size: int = DEFAULT_MIN_COMPARABILITY_GROUP_SIZE,
+    max_timestamp_skew_minutes: float = DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES,
 ) -> ParsedDerivatives:
     """Parse CMC v5 nested derivatives market-pairs safely without unsafe cross-exchange merges."""
     data = payload.get("data")
@@ -402,14 +519,29 @@ def parse_derivatives_pairs(
     seen_keys: set[object] = set()
     observations: list[dict[str, object]] = []
     oi_sum = 0.0
+    raw_source_oi = 0.0
+    has_any_oi = False
+    clean_oi = 0.0
+    cmc_excluded_oi = 0.0
+    locally_excluded_oi = 0.0
+    cmc_outlier_oi = 0.0
     oi_included = 0
+    clean_pair_count = 0
+    cmc_excluded_pair_count = 0
+    locally_excluded_count = 0
     outlier_excluded = 0
+    cmc_outlier_excluded = 0
+    local_dislocation_excluded = 0
+    spot_excluded = 0
+    duplicate_pairs_skipped = 0
     quote_attributed_excluded = 0
     zero_oi_active_count = 0
     max_oi = 0.0
     max_oi_exchange: str | None = None
-    outlier_names: list[str] = []
+    cmc_outlier_names: list[str] = []
+    local_outlier_names: list[str] = []
     funding_pair_count = 0
+    seen_venue_contracts: set[object] = set()
 
     for idx, pair in enumerate(pair_dicts):
         market_id = pair.get("market_id")
@@ -449,11 +581,44 @@ def parse_derivatives_pairs(
         ):
             quote_attributed_excluded += 1
             continue
+        base_sym_raw = pair.get("base_currency_symbol") or pair.get("base_symbol")
+        if (
+            norm_symbol is not None
+            and isinstance(base_sym_raw, str)
+            and base_sym_raw.strip()
+            and base_sym_raw.strip().upper() != norm_symbol
+        ):
+            quote_attributed_excluded += 1
+            continue
         if norm_symbol is not None and pair_symbol and "/" in pair_symbol:
             base_part = pair_symbol.split("/", 1)[0].strip().upper()
             if base_part and base_part != norm_symbol:
                 quote_attributed_excluded += 1
                 continue
+
+        quote_entry = _matching_v5_quote(pair.get("quotes"), target_currency)
+        reported_entry = _matching_v5_quote(pair.get("exchange_reported_quotes"), target_currency)
+        quote_sym = quote_entry.get("convert_symbol") or reported_entry.get("convert_symbol")
+        settlement_raw = (
+            pair.get("settlement_currency")
+            or pair.get("margin_currency")
+            or quote_entry.get("settlement_currency")
+            or reported_entry.get("settlement_currency")
+        )
+        settlement_sym = (
+            str(settlement_raw).strip().upper()
+            if isinstance(settlement_raw, str) and settlement_raw.strip()
+            else ""
+        )
+        mult_val = as_float(pair.get("contract_multiplier") or pair.get("multiplier"))
+        if mult_val is not None and mult_val <= 0:
+            mult_val = None
+        mult_key = f"{mult_val:.6g}" if mult_val is not None else "1"
+        convert_key = (
+            str(quote_sym).strip().upper()
+            if isinstance(quote_sym, str) and quote_sym.strip()
+            else target_currency
+        )
 
         dedup_key: object
         if valid_market_id is not None:
@@ -463,20 +628,48 @@ def parse_derivatives_pairs(
         else:
             dedup_key = ("idx", idx)
         if dedup_key in seen_keys:
+            duplicate_pairs_skipped += 1
             continue
-        seen_keys.add(dedup_key)
 
-        quote_entry = _matching_v5_quote(pair.get("quotes"), target_currency)
-        reported_entry = _matching_v5_quote(pair.get("exchange_reported_quotes"), target_currency)
+        ex_identity = (
+            valid_exchange_id
+            if valid_exchange_id is not None
+            else (
+                exchange_slug.strip().lower()
+                if exchange_slug
+                else (exchange_name.strip().lower() if exchange_name else None)
+            )
+        )
+        venue_contract_key: object | None = None
+        if ex_identity is not None and pair_symbol is not None:
+            venue_contract_key = (
+                "venue_contract",
+                ex_identity,
+                pair_symbol.strip().upper(),
+                (category or "").strip().lower(),
+                convert_key,
+                settlement_sym,
+                mult_key,
+            )
+            if venue_contract_key in seen_venue_contracts:
+                duplicate_pairs_skipped += 1
+                continue
+        seen_keys.add(dedup_key)
+        if venue_contract_key is not None:
+            seen_venue_contracts.add(venue_contract_key)
 
         price = as_float(quote_entry.get("price"))
         if price is None:
             price = as_float(reported_entry.get("price"))
+        if price is not None and price <= 0.0:
+            price = None
         volume_24h = as_float(quote_entry.get("volume_24h"))
+        if volume_24h is not None and volume_24h < 0.0:
+            volume_24h = None
         open_interest = as_float(quote_entry.get("open_interest"))
         if open_interest is None:
             open_interest = as_float(reported_entry.get("open_interest"))
-        if open_interest is not None and open_interest < 0:
+        if open_interest is not None and open_interest < 0.0:
             open_interest = None
 
         funding_rate = as_float(reported_entry.get("funding_rate"))
@@ -486,17 +679,22 @@ def parse_derivatives_pairs(
             funding_pair_count += 1
 
         index_price = as_float(reported_entry.get("index_price"))
+        if index_price is not None and index_price <= 0.0:
+            index_price = None
         index_basis = as_float(reported_entry.get("index_basis"))
         outlier_raw = pair.get("outlier_detected")
         outlier_detected = outlier_raw if isinstance(outlier_raw, bool) else None
         raw_exclusions = pair.get("exclusions")
-        exclusions = (
-            [str(item) for item in raw_exclusions if isinstance(item, str)]
+        cmc_source_exclusions = (
+            [str(item) for item in raw_exclusions if isinstance(item, str) and item.strip()]
             if isinstance(raw_exclusions, list)
             else []
         )
+        local_exclusions: list[str] = []
         last_updated = quote_entry.get("last_updated") or reported_entry.get("last_updated")
-        quote_sym = quote_entry.get("convert_symbol") or reported_entry.get("convert_symbol")
+
+        if category and category.strip().lower() == "spot":
+            local_exclusions.append("non_derivative_spot_pair")
 
         is_zero_oi_with_volume = (
             open_interest is not None
@@ -504,8 +702,8 @@ def parse_derivatives_pairs(
             and volume_24h is not None
             and volume_24h > 0.0
         )
-        if is_zero_oi_with_volume and "zero_oi_with_positive_volume" not in exclusions:
-            exclusions.append("zero_oi_with_positive_volume")
+        if is_zero_oi_with_volume:
+            local_exclusions.append("zero_oi_with_positive_volume")
 
         observations.append(
             {
@@ -523,31 +721,136 @@ def parse_derivatives_pairs(
                 "index_price": index_price,
                 "index_basis": index_basis,
                 "outlier_detected": outlier_detected,
-                "exclusions": exclusions,
+                "cmc_source_exclusions": cmc_source_exclusions,
+                "local_exclusions": local_exclusions,
+                "exclusions": [*cmc_source_exclusions, *local_exclusions],
+                "included_in_open_interest": None,
                 "last_updated": last_updated if isinstance(last_updated, str) else None,
+                "_settlement_currency": settlement_sym,
+                "_contract_multiplier": mult_val,
             }
         )
 
-        if open_interest is not None:
-            if outlier_detected is True:
+    group_medians = _comparable_group_medians(
+        observations,
+        target_currency=target_currency,
+        max_skew_seconds=max_comparability_skew_seconds,
+        min_group_size=min_comparability_group_size,
+    )
+
+    for obs in observations:
+        local_ex = obs["local_exclusions"]
+        assert isinstance(local_ex, list)
+        cmc_ex = obs["cmc_source_exclusions"]
+        assert isinstance(cmc_ex, list)
+
+        category = str(obs.get("category") or "").strip().lower()
+        obs_price = obs.get("price")
+        obs_ts = _parse_time(obs.get("last_updated"))
+        obs_basis = obs.get("index_basis")
+        obs_index = obs.get("index_price")
+        obs_oi = obs.get("open_interest")
+        obs_outlier = obs.get("outlier_detected") is True
+        ex_label = str(
+            obs.get("exchange_name")
+            or obs.get("exchange_slug")
+            or obs.get("market_pair_symbol")
+            or ""
+        )
+
+        if not obs_outlier and category == "perpetual" and isinstance(obs_basis, float):
+            # Perpetual contracts should stay anchored to their index price.
+            if abs(obs_basis) > max_index_basis_abs and "index_basis_outlier" not in local_ex:
+                local_ex.append("index_basis_outlier")
+        elif (
+            not obs_outlier
+            and category == "perpetual"
+            and isinstance(obs_price, float)
+            and isinstance(obs_index, float)
+            and obs_index > 0.0
+            and abs(obs_price - obs_index) / obs_index > max_index_basis_abs
+            and "index_basis_outlier" not in local_ex
+        ):
+            local_ex.append("index_basis_outlier")
+
+        group_key = _comparability_group_key(obs, target_currency)
+        group_ref = group_medians.get(group_key) if group_key is not None else None
+        if (
+            not obs_outlier
+            and group_ref is not None
+            and isinstance(obs_price, float)
+            and obs_price > 0.0
+            and obs_ts is not None
+        ):
+            peer_median_price, peer_median_ts = group_ref
+            if (
+                abs(obs_ts.timestamp() - peer_median_ts) <= max_comparability_skew_seconds
+                and peer_median_price > 0.0
+                and abs(obs_price - peer_median_price) / peer_median_price > max_price_deviation_pct
+                and "price_dislocation_outlier" not in local_ex
+            ):
+                local_ex.append("price_dislocation_outlier")
+
+        obs["exclusions"] = list(dict.fromkeys([*cmc_ex, *local_ex]))
+        has_zero_oi_flag = "zero_oi_with_positive_volume" in local_ex
+        has_spot_flag = "non_derivative_spot_pair" in local_ex
+        has_dislocation_flag = any(
+            tag in local_ex for tag in ("price_dislocation_outlier", "index_basis_outlier")
+        )
+
+        if isinstance(obs_oi, float):
+            raw_source_oi += obs_oi
+            has_any_oi = True
+            if obs_outlier:
+                obs["included_in_open_interest"] = False
+                cmc_outlier_excluded += 1
+                cmc_outlier_oi += obs_oi
                 outlier_excluded += 1
-                if exchange_name:
-                    outlier_names.append(exchange_name)
-            elif is_zero_oi_with_volume:
+                if ex_label:
+                    cmc_outlier_names.append(ex_label)
+            elif has_spot_flag:
+                obs["included_in_open_interest"] = False
+                spot_excluded += 1
+                locally_excluded_count += 1
+                locally_excluded_oi += obs_oi
+            elif has_zero_oi_flag:
+                obs["included_in_open_interest"] = False
                 zero_oi_active_count += 1
+                locally_excluded_count += 1
+            elif has_dislocation_flag:
+                obs["included_in_open_interest"] = False
+                local_dislocation_excluded += 1
+                outlier_excluded += 1
+                locally_excluded_count += 1
+                locally_excluded_oi += obs_oi
+                if ex_label:
+                    local_outlier_names.append(ex_label)
             else:
-                oi_sum += open_interest
+                obs["included_in_open_interest"] = True
+                oi_sum += obs_oi
                 oi_included += 1
-                if open_interest > max_oi:
-                    max_oi = open_interest
-                    max_oi_exchange = exchange_name or exchange_slug or pair_symbol
+                if cmc_ex:
+                    cmc_excluded_oi += obs_oi
+                    cmc_excluded_pair_count += 1
+                else:
+                    clean_oi += obs_oi
+                    clean_pair_count += 1
+                if obs_oi > max_oi:
+                    max_oi = obs_oi
+                    max_oi_exchange = ex_label or None
 
     total_pairs = (
         len(observations)
         if quote_attributed_excluded > 0
         else (reported_total if reported_total is not None else len(observations))
     )
-    notes = []
+    cmc_excluded_share_pct = (
+        round((100.0 * cmc_excluded_oi / oi_sum), 4)
+        if oi_included > 0 and oi_sum > 0.0
+        else None
+    )
+    notes: list[str] = []
+    warnings: list[str] = []
     if quote_attributed_excluded > 0:
         target_label = norm_symbol or "the requested asset"
         notes.append(
@@ -566,14 +869,29 @@ def parse_derivatives_pairs(
         ):
             notes.append(
                 f"Sampled {len(observations)} of {reported_total} reported derivative market "
-                f"pairs; summed open_interest reflects this sampled subset ({oi_included} "
-                f"non-outlier {target_currency} pairs), not market-wide open interest."
+                f"pairs (top volume-ranked sample); summed open_interest reflects this sampled "
+                f"subset ({oi_included} non-outlier {target_currency} pairs), not market-wide "
+                "open interest."
             )
         elif oi_included > 0:
             notes.append(
                 f"open_interest sums {oi_included} deduplicated non-outlier {target_currency} "
                 f"pairs out of {len(observations)} parsed pairs."
             )
+        if cmc_excluded_pair_count > 0 and oi_included > 0 and cmc_excluded_share_pct is not None:
+            notes.append(
+                f"CMC source exclusions decomposition: {clean_pair_count} pair(s) without CMC "
+                f"exclusions contribute ${clean_oi:,.2f}; {cmc_excluded_pair_count} pair(s) "
+                f"carrying CMC source exclusions (e.g. price/volume metadata flags, which do not "
+                f"prove manipulation or invalidate OI) contribute ${cmc_excluded_oi:,.2f} "
+                f"({cmc_excluded_share_pct:.2f}% of sampled open_interest)."
+            )
+            if cmc_excluded_share_pct >= 25.0:
+                warnings.append(
+                    f"HIGH_CMC_EXCLUSION_OI_SHARE: {cmc_excluded_share_pct:.1f}% of sampled "
+                    "open_interest comes from pairs marked with CoinMarketCap source exclusions; "
+                    "inspect clean_open_interest vs cmc_excluded_venue_open_interest."
+                )
         if oi_sum > 0.0 and oi_included >= 2 and (max_oi / oi_sum) >= 0.5 and max_oi_exchange:
             notes.append(
                 f"High single-venue OI concentration: {max_oi_exchange} accounts for "
@@ -582,14 +900,25 @@ def parse_derivatives_pairs(
         if zero_oi_active_count > 0:
             notes.append(
                 f"{zero_oi_active_count} sampled pair(s) reported positive 24h volume with "
-                "zero open_interest and were excluded from OI aggregation; verify venue "
-                "reporting quality independently."
+                "zero open_interest and were excluded locally from OI aggregation."
             )
-        if outlier_excluded > 0:
-            label = f" ({', '.join(outlier_names[:5])})" if outlier_names else ""
+        if cmc_outlier_excluded > 0:
+            label = f" ({', '.join(cmc_outlier_names[:5])})" if cmc_outlier_names else ""
             notes.append(
-                f"Excluded {outlier_excluded} CMC-flagged outlier pair(s){label} from "
+                f"Excluded {cmc_outlier_excluded} CMC-flagged outlier pair(s){label} from "
                 "summed open_interest while preserving them in market_pairs."
+            )
+        if local_dislocation_excluded > 0:
+            label = f" ({', '.join(local_outlier_names[:5])})" if local_outlier_names else ""
+            notes.append(
+                f"Excluded {local_dislocation_excluded} CoinTrac price/index-dislocation "
+                f"outlier pair(s){label} (${locally_excluded_oi:,.2f} OI; thresholds: "
+                f">{max_price_deviation_pct * 100:.1f}% vs comparable peer median within "
+                f"{int(max_comparability_skew_seconds)}s or >{max_index_basis_abs * 100:.1f}% "
+                "perpetual index basis)."
+            )
+            warnings.append(
+                f"LOCAL_DERIVATIVE_DISLOCATION_EXCLUDED: {', '.join(local_outlier_names[:5])}"
             )
         if funding_pair_count > 0:
             notes.append(
@@ -604,6 +933,61 @@ def parse_derivatives_pairs(
             "exposes market-wide USD totals, not per-asset attribution."
         )
 
+    valid_pair_dts: list[datetime] = []
+    invalid_ts_count = 0
+    for obs in observations:
+        raw_ts = obs.get("last_updated")
+        parsed_dt = _parse_time(raw_ts)
+        if parsed_dt is not None:
+            norm_dt = (
+                parsed_dt.astimezone(UTC)
+                if parsed_dt.tzinfo is not None
+                else parsed_dt.replace(tzinfo=UTC)
+            )
+            valid_pair_dts.append(norm_dt)
+        elif raw_ts is not None:
+            invalid_ts_count += 1
+
+    earliest_pair_iso: str | None = None
+    latest_pair_iso: str | None = None
+    pair_spread_sec: float | None = None
+    if valid_pair_dts:
+        min_dt = min(valid_pair_dts)
+        max_dt = max(valid_pair_dts)
+        earliest_pair_iso = min_dt.isoformat()
+        latest_pair_iso = max_dt.isoformat()
+        pair_spread_sec = round(max(0.0, (max_dt - min_dt).total_seconds()), 2)
+        if pair_spread_sec > max_timestamp_skew_minutes * 60.0:
+            spread_min = round(pair_spread_sec / 60.0, 2)
+            msg = (
+                f"DERIVATIVES_PAIR_TIMESTAMP_SPREAD: Pair timestamps span {spread_min:.2f}m "
+                f"(spread={pair_spread_sec:.0f}s > {max_timestamp_skew_minutes:.0f}m threshold)."
+            )
+            warnings.append(msg)
+            notes.append(
+                f"Sampled derivative pair timestamps span {spread_min:.2f} minutes "
+                f"({earliest_pair_iso} to {latest_pair_iso})."
+            )
+    if invalid_ts_count > 0:
+        notes.append(
+            f"{invalid_ts_count} derivative pair(s) had missing or malformed last_updated "
+            "timestamps and were excluded from timestamp spread calculation."
+        )
+
+    for obs in observations:
+        obs.pop("_settlement_currency", None)
+        obs.pop("_contract_multiplier", None)
+
+    if duplicate_pairs_skipped > 0:
+        notes.append(
+            f"Skipped {duplicate_pairs_skipped} duplicate exchange/contract pair listing(s) "
+            "to prevent OI double-counting."
+        )
+    if spot_excluded > 0:
+        notes.append(
+            f"Excluded {spot_excluded} spot-category listing(s) from derivatives OI aggregation."
+        )
+
     return ParsedDerivatives(
         funding_rate=None,
         open_interest=oi_sum if oi_included > 0 else None,
@@ -615,6 +999,24 @@ def parse_derivatives_pairs(
         market_pairs=observations,
         is_v5_nested=True,
         limitations=notes,
+        clean_open_interest=clean_oi if oi_included > 0 else None,
+        clean_oi_pair_count=clean_pair_count,
+        cmc_excluded_venue_open_interest=cmc_excluded_oi if oi_included > 0 else None,
+        cmc_excluded_venue_pair_count=cmc_excluded_pair_count,
+        cmc_excluded_venue_oi_share_pct=cmc_excluded_share_pct,
+        locally_excluded_open_interest=(
+            locally_excluded_oi if locally_excluded_count > 0 else (0.0 if observations else None)
+        ),
+        locally_excluded_pair_count=locally_excluded_count,
+        cmc_outlier_excluded_open_interest=(
+            cmc_outlier_oi if cmc_outlier_excluded > 0 else (0.0 if observations else None)
+        ),
+        cmc_outlier_excluded_pair_count=cmc_outlier_excluded,
+        raw_source_open_interest=raw_source_oi if has_any_oi else None,
+        earliest_pair_timestamp=earliest_pair_iso,
+        latest_pair_timestamp=latest_pair_iso,
+        pair_timestamp_spread_seconds=pair_spread_sec,
+        warnings=warnings,
     )
 
 

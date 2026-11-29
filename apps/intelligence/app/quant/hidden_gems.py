@@ -17,7 +17,7 @@ from typing import Literal
 from app.quant.metrics import volume_to_mcap
 from app.quant.screening import classify_stablecoin
 
-HIDDEN_GEM_SCORE_VERSION = "v1.2.0"
+HIDDEN_GEM_SCORE_VERSION = "v1.3.0"
 
 DiscoveryTrack = Literal["EARLY", "CONFIRMED"]
 TradingHorizon = Literal["SHORT_TERM", "SWING"]
@@ -716,11 +716,30 @@ def evaluate_hard_gates(
     return rejections, partial_age
 
 
-def _configured_weights(
+def normalize_factor_weights(raw_weights: dict[str, float]) -> dict[str, float]:
+    """Validate non-negative finite factor weights and normalize their sum to exactly 100.0."""
+    if not raw_weights:
+        raise ValueError("Weight map must not be empty.")
+    cleaned: dict[str, float] = {}
+    for key, value in raw_weights.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"Weight for '{key}' must be numeric.")
+        num = float(value)
+        if not math.isfinite(num) or num < 0.0:
+            raise ValueError(f"Weight for '{key}' must be finite and non-negative.")
+        cleaned[key] = num
+    total = sum(cleaned.values())
+    if not math.isfinite(total) or total <= 0.0:
+        raise ValueError("Total factor weights must be positive.")
+    return {key: (val * 100.0) / total for key, val in cleaned.items()}
+
+
+def resolve_scoring_weights(
     track: DiscoveryTrack,
     horizon: TradingHorizon,
     regime: MarketRegimeType,
 ) -> dict[str, float]:
+    """Resolve horizon and regime weight tilts and normalize to sum 100.0."""
     weights = dict(_BASE_WEIGHTS_EARLY if track == "EARLY" else _BASE_WEIGHTS_CONFIRMED)
     if track == "EARLY":
         if horizon == "SHORT_TERM":
@@ -749,7 +768,15 @@ def _configured_weights(
             weights["trend_structure"] += weights["trend_structure"] * 0.10
         elif regime in {"BTC_LED_EXPANSION", "RISK_OFF_STRESS"}:
             weights["relative_strength"] += 5.0
-    return weights
+    return normalize_factor_weights(weights)
+
+
+def _configured_weights(
+    track: DiscoveryTrack,
+    horizon: TradingHorizon,
+    regime: MarketRegimeType,
+) -> dict[str, float]:
+    return resolve_scoring_weights(track, horizon, regime)
 
 
 def _score_mean(values: Sequence[float | None]) -> float | None:

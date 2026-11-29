@@ -338,6 +338,12 @@ function renderToolData(envelope: EvidenceEnvelope) {
                 CONFIDENCE {d.confidence}
               </span>
             )}
+            {typeof d.historical_context_skew_hours === "number" &&
+            d.historical_context_skew_hours > 6 ? (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-warning/40 bg-warning-soft px-2.5 py-0.5 font-mono text-[11px] font-medium text-warning">
+                MACRO CACHE SKEW {d.historical_context_skew_hours.toFixed(1)}h
+              </span>
+            ) : null}
           </div>
           <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
             <MetricTile
@@ -475,7 +481,17 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     {formatNumber(row.composite_momentum_score, 1)}
                   </td>
                   <td className="px-3.5 py-2.5">
-                    <MultiHorizonRiskBadge risk={row.multi_horizon_risk} />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <MultiHorizonRiskBadge risk={row.multi_horizon_risk} />
+                      {row.low_liquidity_flagged ? (
+                        <span
+                          title={row.liquidity_warning ?? "Below trusted liquidity threshold"}
+                          className="inline-flex items-center rounded-full border border-warning/40 bg-warning-soft px-2 py-0.5 font-mono text-[10px] font-semibold uppercase text-warning"
+                        >
+                          LOW LIQ
+                        </span>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -616,7 +632,14 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <MetricTile
               label="FDV / MCap"
               value={formatRatio(d.fdv_to_mcap_ratio, 2)}
-              sub={`Circulating: ${formatPct(d.circulating_supply_pct, { decimals: 1 })}`}
+              sub={
+                d.circulating_supply_pct !== null
+                  ? `Circ (Max): ${formatPct(d.circulating_supply_pct, { decimals: 1 })}`
+                  : d.circulating_vs_total_supply_pct !== undefined &&
+                      d.circulating_vs_total_supply_pct !== null
+                    ? `Circ (Max): ${MISSING} · Circ (Total): ${formatPct(d.circulating_vs_total_supply_pct, { decimals: 1 })}`
+                    : `Circ (Max): ${MISSING}`
+              }
             />
             <MetricTile
               label="RS vs BTC (7d)"
@@ -751,7 +774,14 @@ function renderToolData(envelope: EvidenceEnvelope) {
                       })}
                     </td>
                     <td className="px-3.5 py-2.5 text-right font-bold text-primary">
-                      {formatNumber(row.composite_momentum_score, 1)}
+                      <span>{formatNumber(row.composite_momentum_score, 1)}</span>
+                      {row.momentum_weight_coverage !== undefined &&
+                      row.momentum_weight_coverage !== null &&
+                      row.momentum_weight_coverage < 1 ? (
+                        <span className="ml-1 text-[10px] font-normal text-warning">
+                          ({Math.round(row.momentum_weight_coverage * 100)}%)
+                        </span>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -794,6 +824,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <th className="px-3.5 py-2 text-right">Z-Score</th>
                     <th className="px-3.5 py-2 text-right">Mod Z (MAD)</th>
                     <th className="px-3.5 py-2">Direction</th>
+                    <th className="px-3.5 py-2">Market Quality</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -821,6 +852,9 @@ function renderToolData(envelope: EvidenceEnvelope) {
                       <td className="px-3.5 py-2">
                         <AnomalyDirectionBadge direction={hit.direction} />
                       </td>
+                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
+                        {hit.market_quality ?? MISSING}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -841,6 +875,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <th className="px-3.5 py-2 text-right">Z-Score</th>
                     <th className="px-3.5 py-2 text-right">Mod Z (MAD)</th>
                     <th className="px-3.5 py-2">Direction</th>
+                    <th className="px-3.5 py-2">Market Quality</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -868,6 +903,9 @@ function renderToolData(envelope: EvidenceEnvelope) {
                       <td className="px-3.5 py-2">
                         <AnomalyDirectionBadge direction={hit.direction} />
                       </td>
+                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
+                        {hit.market_quality ?? MISSING}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -887,6 +925,8 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <th className="px-3.5 py-2 text-right">Asset 24h</th>
                     <th className="px-3.5 py-2 text-right">BTC 24h</th>
                     <th className="px-3.5 py-2 text-right">Spread</th>
+                    <th className="px-3.5 py-2">Type</th>
+                    <th className="px-3.5 py-2">Market Quality</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -912,6 +952,12 @@ function renderToolData(envelope: EvidenceEnvelope) {
                       </td>
                       <td className="px-3.5 py-2 text-right font-bold">
                         {formatPct(div.divergence_pct, { signed: true })}
+                      </td>
+                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
+                        {div.divergence_type ?? MISSING}
+                      </td>
+                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
+                        {div.market_quality ?? MISSING}
                       </td>
                     </tr>
                   ))}
@@ -1234,6 +1280,76 @@ function renderToolData(envelope: EvidenceEnvelope) {
               }
             />
           </div>
+
+          {d.mode === "derivatives" &&
+          (d.clean_open_interest !== undefined ||
+            d.cmc_excluded_venue_open_interest !== undefined ||
+            d.raw_source_open_interest !== undefined ||
+            d.timestamp_warning) ? (
+            <div className="space-y-2.5">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <MetricTile
+                  label="OI Without CMC Exclusions"
+                  value={
+                    d.clean_open_interest !== undefined && d.clean_open_interest !== null
+                      ? formatCompactQuoteCurrency(d.clean_open_interest, d.quote_currency)
+                      : MISSING
+                  }
+                  sub={
+                    d.clean_oi_pair_count !== undefined && d.clean_oi_pair_count !== null
+                      ? `${formatInteger(d.clean_oi_pair_count)} unflagged pairs`
+                      : undefined
+                  }
+                />
+                <MetricTile
+                  label="CMC-Flagged Venue OI"
+                  value={
+                    d.cmc_excluded_venue_open_interest !== undefined &&
+                    d.cmc_excluded_venue_open_interest !== null
+                      ? formatCompactQuoteCurrency(
+                          d.cmc_excluded_venue_open_interest,
+                          d.quote_currency,
+                        )
+                      : MISSING
+                  }
+                  sub={
+                    d.cmc_excluded_venue_oi_share_pct !== undefined &&
+                    d.cmc_excluded_venue_oi_share_pct !== null
+                      ? `${formatPct(d.cmc_excluded_venue_oi_share_pct, { decimals: 1 })} of included OI (price/vol flagged; kept)`
+                      : "Included in open_interest"
+                  }
+                />
+                <MetricTile
+                  label="Locally Excluded OI"
+                  value={
+                    d.locally_excluded_open_interest !== undefined &&
+                    d.locally_excluded_open_interest !== null
+                      ? formatCompactQuoteCurrency(
+                          d.locally_excluded_open_interest,
+                          d.quote_currency,
+                        )
+                      : MISSING
+                  }
+                  sub={
+                    d.locally_excluded_pair_count !== undefined &&
+                    d.locally_excluded_pair_count !== null
+                      ? `${formatInteger(d.locally_excluded_pair_count)} CoinTrac-excluded pairs${
+                          d.raw_source_open_interest !== undefined &&
+                          d.raw_source_open_interest !== null
+                            ? ` · Raw source OI: ${formatCompactQuoteCurrency(d.raw_source_open_interest, d.quote_currency)}`
+                            : ""
+                        }`
+                      : undefined
+                  }
+                />
+              </div>
+              {d.timestamp_warning ? (
+                <p className="rounded-xl border border-warning/35 bg-warning-soft/40 px-3.5 py-2 font-mono text-[11px] text-warning">
+                  {d.timestamp_warning}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {d.market_pairs && d.market_pairs.length > 0 ? (
             <div className="overflow-x-auto rounded-xl border border-border">

@@ -178,6 +178,21 @@ describe("MCP control plane catalog completeness", () => {
       assert.equal(typesSource.includes(field), true, `Missing QA type field: ${field}`);
     }
 
+    for (const v11Field of [
+      "clean_open_interest?: number | null;",
+      "cmc_excluded_venue_open_interest?: number | null;",
+      "raw_source_open_interest?: number | null;",
+      "cmc_outlier_excluded_open_interest?: number | null;",
+      "momentum_weight_coverage?: number | null;",
+      "market_quality?: \"TRUSTED_LIQUIDITY\" | \"LOW_LIQUIDITY_THIN_BOOK\" | \"UNKNOWN_LIQUIDITY\" | null;",
+      "low_liquidity_flagged?: boolean;",
+      "compound_daily_rate_spread_7d_vs_30d_pct?: number | null;",
+      "historical_context_skew_hours?: number | null;",
+      "pair_timestamp_spread_seconds?: number | null;",
+    ]) {
+      assert.equal(typesSource.includes(v11Field), true, `Missing V1.1 type field: ${v11Field}`);
+    }
+
     const reportSource = readFileSync(
       new URL("../components/envelope-report.tsx", import.meta.url),
       "utf8",
@@ -188,6 +203,10 @@ describe("MCP control plane catalog completeness", () => {
       "MARKET-WIDE ONLY — NOT ATTRIBUTABLE TO THIS COIN",
       "System Capability Snapshot (Not Live Market Data)",
       "Underlying RWA Universe — Sampled Subset Only (Not Full Universe)",
+      "OI Without CMC Exclusions",
+      "CMC-Flagged Venue OI",
+      "Locally Excluded OI",
+      "Market Quality",
     ]) {
       assert.equal(reportSource.includes(phrase), true, `Missing UI disclosure: ${phrase}`);
     }

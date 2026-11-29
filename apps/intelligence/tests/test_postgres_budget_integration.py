@@ -50,15 +50,16 @@ def pg_conn():
     dsn = _require_disposable_dsn()
     conn = psycopg.connect(dsn, autocommit=True)
     conn.execute("CREATE SCHEMA IF NOT EXISTS private")
-    for name in (
-        "009_daily_asset_closes.sql",
-        "011_daily_asset_closes_immutable.sql",
-        "012_daily_asset_closes_no_delete.sql",
-        "010_cmc_budget_integrity.sql",
-    ):
-        conn.execute(_sql(name))
     conn.execute(
         """
+        DO $$ BEGIN
+            CREATE ROLE anon NOLOGIN;
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END $$;
+        DO $$ BEGIN
+            CREATE ROLE authenticated NOLOGIN;
+        EXCEPTION WHEN duplicate_object THEN NULL;
+        END $$;
         DO $$ BEGIN
             CREATE ROLE service_role NOLOGIN BYPASSRLS;
         EXCEPTION WHEN duplicate_object THEN
@@ -67,6 +68,13 @@ def pg_conn():
         GRANT service_role TO CURRENT_USER;
         """
     )
+    for name in (
+        "009_daily_asset_closes.sql",
+        "011_daily_asset_closes_immutable.sql",
+        "012_daily_asset_closes_no_delete.sql",
+        "010_cmc_budget_integrity.sql",
+    ):
+        conn.execute(_sql(name))
     try:
         yield conn
     finally:

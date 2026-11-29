@@ -1,8 +1,16 @@
 from dataclasses import dataclass, field
 
 MIN_BREADTH_SAMPLE = 10
+DEFAULT_MAX_HISTORICAL_SKEW_HOURS = 6.0
 REGIME_RULES_VERSION = "regime_rules_v1"
-REGIME_THRESHOLDS: dict[str, float | int] = {
+REGIME_RULE_PRECEDENCE: tuple[str, ...] = (
+    "1_structural_stress_mcap_or_breadth",
+    "2_sentiment_stress_fear_greed_vs_bullish_structure",
+    "3_risk_on_altseason",
+    "4_btc_led_expansion",
+    "5_range_consolidation_fallback",
+)
+REGIME_THRESHOLDS: dict[str, float | int | tuple[str, ...]] = {
     "structural_stress_mcap_24h_max_pct": -2.0,
     "structural_stress_breadth_max_pct": 30.0,
     "sentiment_stress_fear_greed_max": 30,
@@ -12,6 +20,8 @@ REGIME_THRESHOLDS: dict[str, float | int] = {
     "btc_led_mcap_min_pct": 0.0,
     "btc_led_dom_min_pp": 0.0,
     "min_breadth_sample": MIN_BREADTH_SAMPLE,
+    "max_historical_skew_hours": DEFAULT_MAX_HISTORICAL_SKEW_HOURS,
+    "rule_precedence": REGIME_RULE_PRECEDENCE,
 }
 
 
@@ -38,6 +48,10 @@ def classify_regime(
     fear_greed_avg_30d: float | None = None,
     fear_greed_change_7d: float | None = None,
     total_mcap_change_7d_pct: float | None = None,
+    historical_context_skew_hours: float | None = None,
+    max_historical_skew_hours: float = DEFAULT_MAX_HISTORICAL_SKEW_HOURS,
+    stabilizing_7d_majors_count: int | None = None,
+    majors_sample_count: int | None = None,
 ) -> RegimeAssessment:
     present = [
         total_mcap_change_24h_pct,
@@ -75,6 +89,10 @@ def classify_regime(
     conflicts: list[str] = []
     notes: list[str] = []
 
+    has_skewed_history = (
+        historical_context_skew_hours is not None
+        and historical_context_skew_hours > max_historical_skew_hours
+    )
     if low_breadth_sample:
         notes.append(
             f"Breadth sample size ({breadth_sample_size}) is below minimum "
@@ -83,6 +101,12 @@ def classify_regime(
     if stale_inputs:
         notes.append(
             "One or more regime inputs are aging/stale; classification confidence reduced."
+        )
+    if has_skewed_history:
+        notes.append(
+            f"7d/30d historical macro context lags live quotes by "
+            f"{historical_context_skew_hours:.1f}h (>{max_historical_skew_hours:.1f}h); "
+            "confidence capped due to temporal skew."
         )
     if fear_greed_avg_7d is not None and fear_greed_avg_30d is not None:
         delta_avg = fear_greed_avg_7d - fear_greed_avg_30d
@@ -115,11 +139,27 @@ def classify_regime(
                 f"Top-50 breadth ({effective_breadth:.1f}%) is positive despite "
                 "market-cap drawdown."
             )
+        if total_mcap_change_7d_pct is not None and total_mcap_change_7d_pct > 0.0:
+            conflicts.append(
+                f"7d total market cap remains positive ({total_mcap_change_7d_pct:+.2f}%) "
+                "despite 24h structural stress."
+            )
+        if (
+            stabilizing_7d_majors_count is not None
+            and majors_sample_count is not None
+            and majors_sample_count >= 5
+            and stabilizing_7d_majors_count > (majors_sample_count / 2.0)
+        ):
+            conflicts.append(
+                f"Multi-horizon divergence: {stabilizing_7d_majors_count}/{majors_sample_count} "
+                "top majors show positive 7d stabilization despite 24h structural stress."
+            )
         has_conflict = bool(conflicts)
         confidence = _confidence(
             available_count=available_count,
             has_conflict=has_conflict,
             stale_inputs=stale_inputs,
+            skewed_history=has_skewed_history,
             low_breadth_sample=low_breadth_sample,
             strong_agreement=(len(dominant) >= 2),
         )
@@ -177,6 +217,7 @@ def classify_regime(
             available_count=available_count,
             has_conflict=False,
             stale_inputs=stale_inputs,
+            skewed_history=has_skewed_history,
             low_breadth_sample=low_breadth_sample,
             strong_agreement=False,
         )
@@ -204,6 +245,7 @@ def classify_regime(
             available_count=available_count,
             has_conflict=False,
             stale_inputs=stale_inputs,
+            skewed_history=has_skewed_history,
             low_breadth_sample=low_breadth_sample,
             strong_agreement=True,
         )
@@ -229,6 +271,7 @@ def classify_regime(
             available_count=available_count,
             has_conflict=False,
             stale_inputs=stale_inputs,
+            skewed_history=has_skewed_history,
             low_breadth_sample=low_breadth_sample,
             strong_agreement=(effective_breadth is not None and effective_breadth >= 40),
         )
@@ -260,6 +303,7 @@ def classify_regime(
         available_count=available_count,
         has_conflict=has_conflict,
         stale_inputs=stale_inputs,
+        skewed_history=has_skewed_history,
         low_breadth_sample=low_breadth_sample,
         strong_agreement=False,
     )
@@ -292,9 +336,12 @@ def _confidence(
     stale_inputs: bool,
     low_breadth_sample: bool,
     strong_agreement: bool,
+    skewed_history: bool = False,
 ) -> str:
     if has_conflict or stale_inputs or low_breadth_sample or available_count < 3:
         return "LOW"
+    if skewed_history:
+        return "MEDIUM"
     if strong_agreement and available_count >= 4:
         return "HIGH"
     return "MEDIUM"
