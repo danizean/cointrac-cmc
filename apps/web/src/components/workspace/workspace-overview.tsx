@@ -21,7 +21,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import {
   BudgetStateBadge,
@@ -144,6 +144,14 @@ export function WorkspaceOverview() {
   const [usage, setUsage] = useState<Loadable<UsagePayload>>(initialLoadable);
   const [evidence, setEvidence] = useState<Loadable<EvidenceRecord[]>>(initialLoadable);
   const [refreshing, setRefreshing] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const hideQuickstart = useSyncExternalStore(
     subscribeQuickstart,
@@ -161,52 +169,64 @@ export function WorkspaceOverview() {
     window.dispatchEvent(new Event(QUICKSTART_EVENT));
   }, []);
 
-  const fetchOverviewData = useCallback(async () => {
+  const loadOverviewProgressively = useCallback(async () => {
+    const keysPromise = fetchApiKeys().then((res) => {
+      if (mountedRef.current) {
+        setKeys({
+          loading: false,
+          data: res.ok ? res.data : null,
+          error: res.ok ? null : { status: res.status, message: res.message },
+        });
+      }
+      return res;
+    });
+
+    const mcpPromise = fetchMcpStatus().then((res) => {
+      if (mountedRef.current) {
+        setMcpStatus({
+          loading: false,
+          data: res.ok ? res.data : null,
+          error: res.ok ? null : { status: res.status, message: res.message },
+        });
+      }
+      return res;
+    });
+
+    const usagePromise = fetchUsage().then((res) => {
+      if (mountedRef.current) {
+        setUsage({
+          loading: false,
+          data: res.ok ? res.data : null,
+          error: res.ok ? null : { status: res.status, message: res.message },
+        });
+      }
+      return res;
+    });
+
+    const evPromise = fetchEvidenceList().then((res) => {
+      if (mountedRef.current) {
+        setEvidence({
+          loading: false,
+          data: res.ok ? res.data.records : null,
+          error: res.ok ? null : { status: res.status, message: res.message },
+        });
+      }
+      return res;
+    });
+
     const [keysRes, mcpRes, usageRes, evRes] = await Promise.all([
-      fetchApiKeys(),
-      fetchMcpStatus(),
-      fetchUsage(),
-      fetchEvidenceList(),
+      keysPromise,
+      mcpPromise,
+      usagePromise,
+      evPromise,
     ]);
     return { keysRes, mcpRes, usageRes, evRes };
   }, []);
 
-  const applyOverviewResults = useCallback(
-    (res: Awaited<ReturnType<typeof fetchOverviewData>>) => {
-      setKeys({
-        loading: false,
-        data: res.keysRes.ok ? res.keysRes.data : null,
-        error: res.keysRes.ok
-          ? null
-          : { status: res.keysRes.status, message: res.keysRes.message },
-      });
-      setMcpStatus({
-        loading: false,
-        data: res.mcpRes.ok ? res.mcpRes.data : null,
-        error: res.mcpRes.ok
-          ? null
-          : { status: res.mcpRes.status, message: res.mcpRes.message },
-      });
-      setUsage({
-        loading: false,
-        data: res.usageRes.ok ? res.usageRes.data : null,
-        error: res.usageRes.ok
-          ? null
-          : { status: res.usageRes.status, message: res.usageRes.message },
-      });
-      setEvidence({
-        loading: false,
-        data: res.evRes.ok ? res.evRes.data.records : null,
-        error: res.evRes.ok ? null : { status: res.evRes.status, message: res.evRes.message },
-      });
-    },
-    [],
-  );
-
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    const results = await fetchOverviewData();
-    applyOverviewResults(results);
+    const results = await loadOverviewProgressively();
+    if (!mountedRef.current) return;
     setRefreshing(false);
     const failures = [
       results.keysRes,
@@ -224,18 +244,11 @@ export function WorkspaceOverview() {
     } else {
       pushToast(locale === "id" ? "Ringkasan diperbarui." : "Workspace refreshed.", "success");
     }
-  }, [applyOverviewResults, fetchOverviewData, locale, pushToast]);
+  }, [loadOverviewProgressively, locale, pushToast]);
 
   useEffect(() => {
-    let active = true;
-    void fetchOverviewData().then((results) => {
-      if (!active) return;
-      applyOverviewResults(results);
-    });
-    return () => {
-      active = false;
-    };
-  }, [applyOverviewResults, fetchOverviewData]);
+    void loadOverviewProgressively();
+  }, [loadOverviewProgressively]);
 
   const derivedMetrics = useMemo(() => {
     const keyRows = keys.data?.keys ?? [];
@@ -307,11 +320,21 @@ export function WorkspaceOverview() {
 
   const verifiedCount = onboardingSteps.filter((s) => s.status === "verified").length;
   const setupComplete = !keys.loading && !usage.loading && verifiedCount === onboardingSteps.length;
+  const anyLoading =
+    refreshing || keys.loading || mcpStatus.loading || usage.loading || evidence.loading;
   const primaryAction = derivePrimaryNextAction(onboardingSteps);
   const recentEvidence = useMemo(() => (evidence.data ?? []).slice(0, 5), [evidence.data]);
 
   return (
     <div className="space-y-6">
+      {anyLoading ? (
+        <div
+          aria-hidden="true"
+          className="h-0.5 w-full overflow-hidden rounded-full bg-muted"
+        >
+          <div className="ct-progress-bar h-full w-2/5 rounded-full bg-primary" />
+        </div>
+      ) : null}
       {/* 1. Crisp Header — instant paint, single primary next action */}
       <PageHeader
         title={locale === "id" ? "Command Hub" : "Command Hub"}
@@ -379,7 +402,7 @@ export function WorkspaceOverview() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm font-semibold text-foreground">CoinTrac AI Analyst</h2>
-                <Badge tone="brand">Muse Spark 1.3</Badge>
+                <Badge tone="brand">{locale === "id" ? "Analis AI" : "AI Analyst"}</Badge>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {locale === "id"

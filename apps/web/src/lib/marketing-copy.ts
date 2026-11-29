@@ -98,16 +98,16 @@ const en: MarketingCopy = {
     valueTitle: "What CoinTrac handles",
     values: [
       {
-        title: "Market & Hidden Gem discovery",
-        body: "Market overview, regime classification, Hidden Gem Discovery (Early & Confirmed tracks), and sector performance calculated deterministically in Python on a 365-day annualization basis.",
+        title: "Market intelligence & Hidden Gem V1.2",
+        body: "Macro overview, 4-signal regime classification, Hidden Gem Discovery V1.2 (Early & Confirmed tracks scored across Momentum, Tradeability, and Risk pillars + Decision Bands), and 7-sector rotation on a 365-day basis.",
       },
       {
-        title: "Screening & risk context",
-        body: "Scan market movers, spot volume or price anomalies, compare assets side by side, and inspect derivatives or forward T+1/3/7/14/30d tracking when available.",
+        title: "Screening, risk & CoinTrac AI",
+        body: "Scan anti-chase movers, detect Z-score & MAD anomalies, inspect derivatives, and query CoinTrac AI Analyst grounded in live deterministic tool outputs and T+1/3/7/14/30d evaluation.",
       },
       {
-        title: "Saved response records",
-        body: "Every call returns an EvidenceEnvelope[T] and saves an audit record tied to your account, including timestamps, credit usage, and limitations.",
+        title: "Audited EvidenceEnvelope[T]",
+        body: "Every tool call returns status, methodology, freshness, and limitations, persisting an owner-scoped audit record without guessing missing values.",
       },
     ],
     flowTitle: "How a request works",
@@ -260,34 +260,38 @@ const en: MarketingCopy = {
       {
         name: "ChatGPT",
         status: "Streamable HTTP · Bearer / API Key",
-        detail: "Connects to https://mcp.cointrac.xyz/mcp via Streamable HTTP using your CoinTrac API key or Bearer token.",
+        detail:
+          "Connects via Streamable HTTP using your CoinTrac API key (Bearer or x-cointrac-key) with access to all 14 typed MCP tools, including Hidden Gem V1.2 read-only tools.",
       },
       {
         name: "Claude",
-        status: "Streamable HTTP / stdio · API Key",
-        detail: "Works with Claude remote MCP over HTTPS or local Claude Desktop configuration using your CoinTrac API key.",
+        status: "CLI / HTTP / OAuth 2.1 + PKCE",
+        detail:
+          "Add in one command with Claude Code CLI (claude mcp add --transport http), configure Claude Desktop JSON, or connect Claude.ai over OAuth 2.1 + PKCE.",
       },
       {
         name: "Gemini",
         status: "Streamable HTTP · OAuth 2.1 + PKCE",
-        detail: "Designed for Gemini remote MCP via HTTPS with OAuth 2.1 Authorization Code + PKCE and refresh token rotation.",
+        detail:
+          "Built for Gemini remote MCP over HTTPS using OAuth 2.1 Authorization Code + PKCE discovery (/.well-known/oauth-authorization-server) and refresh token rotation.",
       },
       {
         name: "Hermes",
         status: "Streamable HTTP · API Key / Bearer",
-        detail: "Connects directly to https://mcp.cointrac.xyz/mcp with x-cointrac-key or Bearer auth for all 14 MCP tools.",
+        detail:
+          "Connects directly over Streamable HTTP with x-cointrac-key or Bearer auth for all 14 structured outputSchema tools, 6 resources, and 3 prompts.",
       },
     ],
   },
   docs: {
     eyebrow: "API & MCP Documentation",
     title: "Everything you need to integrate CoinTrac.",
-    lede: "Explore all 10 REST endpoints, authentication headers, and MCP client guides—or open the interactive OpenAPI reference at api.cointrac.xyz/docs.",
+    lede: "Explore all 10 intelligence REST endpoints, /v1/capabilities, Hidden Gem V1.2 routes, and 14 MCP tools—or open the interactive OpenAPI reference.",
     open: "Open",
     source: "Endpoint / Route",
     planned: "Planned",
     apiIntro:
-      "Send requests to https://api.cointrac.xyz with your API key in x-cointrac-key or Authorization: Bearer. Browser calls from this site are proxied via /api/cointrac/*.",
+      "Authenticate requests with x-cointrac-key or Authorization: Bearer <key>. Optionally include x-cmc-api-key in memory for BYOK higher-tier CMC data. Browser calls from this site are proxied via /api/cointrac/*.",
     sections: [
       {
         title: "Getting started",
@@ -341,10 +345,14 @@ const en: MarketingCopy = {
         sources: ["https://api.cointrac.xyz/docs"],
       },
       {
-        title: "Hidden Gem Discovery API",
-        body: "Trigger asynchronous scans, fetch scored candidates with persisted evidence citations, and inspect T+1/3/7/14/30d outcome quality metrics.",
+        title: "Hidden Gem Discovery V1.2 API",
+        body: "Trigger asynchronous scans (Idempotency-Key), inspect Momentum/Tradeability/Risk pillar scores + Decision Bands, and check T+1/3/7/14/30d outcome metrics.",
         links: [{ href: "/app/hidden-gems", label: "Open Hidden Gems workspace" }],
-        sources: ["/v1/hidden-gems/scans", "/v1/hidden-gems/candidates"],
+        sources: [
+          "/v1/hidden-gems/scans",
+          "/v1/hidden-gems/candidates",
+          "/v1/hidden-gems/quality-stats",
+        ],
       },
     ],
   },
@@ -363,16 +371,16 @@ const id: MarketingCopy = {
     valueTitle: "Yang dikerjakan CoinTrac",
     values: [
       {
-        title: "Analisis pasar & Hidden Gem",
-        body: "Ringkasan pasar, klasifikasi kondisi pasar (regime), Hidden Gem Discovery (jalur Early & Confirmed), dan performa sektor dihitung deterministik di Python dengan basis 365 hari.",
+        title: "Intelijen pasar & Hidden Gem V1.2",
+        body: "Ringkasan makro, klasifikasi kondisi pasar 4-sinyal, Hidden Gem Discovery V1.2 (jalur Early & Confirmed berbasis pilar Momentum, Tradeability, dan Risk + Decision Band), serta rotasi 7 sektor berbasis 365 hari.",
       },
       {
-        title: "Screening & konteks risiko",
-        body: "Pantau penggerak pasar, deteksi anomali harga/volume, bandingkan beberapa aset, serta lacak evaluasi forward T+1/3/7/14/30 hari saat datanya tersedia.",
+        title: "Screening, risiko & CoinTrac AI",
+        body: "Saring penggerak anti-chase, deteksi anomali Z-score & MAD, periksa derivatif, serta tanya CoinTrac AI Analyst yang berpijak pada bukti tool deterministik dan pelacakan forward T+1/3/7/14/30 hari.",
       },
       {
-        title: "Catatan bukti per permintaan",
-        body: "Setiap pemanggilan menghasilkan EvidenceEnvelope[T] dan menyimpan catatan riwayat milik akun Anda beserta waktu sumber, biaya kredit, dan batasannya.",
+        title: "Catatan audit EvidenceEnvelope[T]",
+        body: "Setiap pemanggilan mengembalikan status, metodologi, kesegaran, dan batasan data secara transparan dengan riwayat milik akun tanpa menebak angka kosong.",
       },
     ],
     flowTitle: "Cara kerja setiap permintaan",
@@ -525,34 +533,38 @@ const id: MarketingCopy = {
       {
         name: "ChatGPT",
         status: "Streamable HTTP · Bearer / API Key",
-        detail: "Terhubung ke https://mcp.cointrac.xyz/mcp melalui Streamable HTTP menggunakan API key CoinTrac atau Bearer token.",
+        detail:
+          "Terhubung melalui Streamable HTTP memakai API key CoinTrac (Bearer atau x-cointrac-key) dengan akses ke 14 tool MCP bertipe, termasuk tool read-only Hidden Gem V1.2.",
       },
       {
         name: "Claude",
-        status: "Streamable HTTP / stdio · API Key",
-        detail: "Mendukung Claude remote MCP melalui HTTPS maupun konfigurasi lokal Claude Desktop menggunakan API key CoinTrac.",
+        status: "CLI / HTTP / OAuth 2.1 + PKCE",
+        detail:
+          "Tambahkan dengan satu perintah Claude Code CLI (claude mcp add --transport http), konfigurasi JSON Claude Desktop, atau konektor Claude.ai via OAuth 2.1 + PKCE.",
       },
       {
         name: "Gemini",
         status: "Streamable HTTP · OAuth 2.1 + PKCE",
-        detail: "Dirancang untuk Gemini remote MCP melalui HTTPS dengan OAuth 2.1 Authorization Code + PKCE dan rotasi refresh token.",
+        detail:
+          "Dirancang untuk Gemini remote MCP via HTTPS dengan OAuth 2.1 Authorization Code + PKCE discovery (/.well-known/oauth-authorization-server) dan rotasi refresh token.",
       },
       {
         name: "Hermes",
         status: "Streamable HTTP · API Key / Bearer",
-        detail: "Terhubung langsung ke https://mcp.cointrac.xyz/mcp dengan x-cointrac-key atau Bearer auth untuk seluruh 14 tool MCP.",
+        detail:
+          "Terhubung langsung melalui Streamable HTTP dengan x-cointrac-key atau Bearer auth untuk seluruh 14 tool outputSchema, 6 resource, dan 3 prompt.",
       },
     ],
   },
   docs: {
     eyebrow: "Dokumentasi API & MCP",
     title: "Semua panduan untuk mengintegrasikan CoinTrac.",
-    lede: "Pelajari 10 endpoint REST, header autentikasi, dan panduan klien MCP—atau buka referensi OpenAPI interaktif di api.cointrac.xyz/docs.",
+    lede: "Pelajari 10 endpoint REST intelijen, /v1/capabilities, rute Hidden Gem V1.2, serta 14 tool MCP—atau buka referensi OpenAPI interaktif.",
     open: "Buka",
     source: "Endpoint / Rute",
     planned: "Direncanakan",
     apiIntro:
-      "Kirim permintaan ke https://api.cointrac.xyz menggunakan API key di header x-cointrac-key atau Authorization: Bearer. Permintaan dari browser diproxy melalui /api/cointrac/*.",
+      "Kirim permintaan memakai API key di header x-cointrac-key atau Authorization: Bearer <key>. Anda juga dapat mengirim x-cmc-api-key di memori untuk BYOK. Permintaan browser situs ini diproxy melalui /api/cointrac/*.",
     sections: [
       {
         title: "Mulai cepat",
@@ -606,10 +618,14 @@ const id: MarketingCopy = {
         sources: ["https://api.cointrac.xyz/docs"],
       },
       {
-        title: "API Hidden Gem Discovery",
-        body: "Jalankan scan asinkron, ambil kandidat terskor beserta sitasi bukti teraudit, dan pantau metrik kualitas evaluasi T+1/3/7/14/30 hari.",
+        title: "API Hidden Gem Discovery V1.2",
+        body: "Jalankan scan asinkron (Idempotency-Key), periksa skor pilar Momentum/Tradeability/Risk + Decision Band, dan pantau metrik akurasi T+1/3/7/14/30 hari.",
         links: [{ href: "/app/hidden-gems", label: "Buka workspace Hidden Gems" }],
-        sources: ["/v1/hidden-gems/scans", "/v1/hidden-gems/candidates"],
+        sources: [
+          "/v1/hidden-gems/scans",
+          "/v1/hidden-gems/candidates",
+          "/v1/hidden-gems/quality-stats",
+        ],
       },
     ],
   },

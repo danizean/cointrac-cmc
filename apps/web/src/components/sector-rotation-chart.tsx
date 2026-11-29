@@ -75,7 +75,7 @@ export function SectorRotationChart({ sectors }: SectorRotationChartProps) {
         <div
           role="group"
           aria-label="Sector metric selector"
-          className="inline-flex rounded-full border border-border bg-card-elevated p-1"
+          className="inline-flex max-w-full items-center overflow-x-auto rounded-full border border-border bg-card-elevated p-1"
         >
           {(Object.keys(metricLabels) as MetricKey[]).map((key) => {
             const active = metric === key;
@@ -85,7 +85,7 @@ export function SectorRotationChart({ sectors }: SectorRotationChartProps) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setMetric(key)}
-                className={`cursor-pointer whitespace-nowrap rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-all duration-200 ${
+                className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-all duration-200 ${
                   active
                     ? "bg-foreground text-background shadow-xs"
                     : "text-muted-foreground hover:text-foreground"
@@ -104,11 +104,11 @@ export function SectorRotationChart({ sectors }: SectorRotationChartProps) {
         </div>
       ) : (
         <>
-          <div className="h-68 w-full min-w-0 rounded-xl border border-border bg-card-elevated/55 p-3">
+          <div className="h-60 w-full min-w-0 rounded-xl border border-border bg-card-elevated/55 p-2.5 sm:h-68 sm:p-3">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
-                margin={{ top: 24, right: 14, left: -12, bottom: 4 }}
+                margin={{ top: 24, right: 10, left: -16, bottom: 6 }}
               >
                 <CartesianGrid
                   strokeDasharray="3 4"
@@ -117,7 +117,10 @@ export function SectorRotationChart({ sectors }: SectorRotationChartProps) {
                 />
                 <XAxis
                   dataKey="name"
-                  tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
+                  interval={0}
+                  minTickGap={2}
+                  tickMargin={6}
+                  tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
                   axisLine={{ stroke: "var(--border)" }}
                   tickLine={false}
                 />

@@ -19,6 +19,12 @@ export interface PricingFaqItem {
   answer: string;
 }
 
+export interface QuotaHighlight {
+  label: string;
+  value: string;
+  detail: string;
+}
+
 export interface PricingCopy {
   eyebrow: string;
   title: string;
@@ -26,6 +32,8 @@ export interface PricingCopy {
   freeBanner: string;
   plansHeading: string;
   plans: PricingPlan[];
+  quotasHeading: string;
+  quotas: QuotaHighlight[];
   byokEyebrow: string;
   byokTitle: string;
   byokBody: string;
@@ -55,9 +63,10 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Up to 5 active API keys per account",
           "60 requests / minute per active key",
-          "10 core intelligence REST endpoints + /v1/capabilities",
+          "10 core intelligence REST endpoints + Hidden Gem V1.2 + /v1/capabilities",
           "14 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
-          "Hidden Gem Discovery scans & outcome checkpoints",
+          "Hidden Gem V1.2 scoring (Momentum, Tradeability, Risk + Decision Bands)",
+          "CoinTrac AI Analyst (evidence-grounded daily allowance)",
           "0 credits billed on CoinTrac response cache hits",
         ],
         ctaLabel: "Create free account",
@@ -97,15 +106,38 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
           "Enterprise OAuth & audit log streaming",
           "Direct engineering support channel",
         ],
-        ctaLabel: "Planned — contact support@cointrac.xyz",
-        ctaHref: "/docs",
+        ctaLabel: "Planned — contact via email",
+        ctaHref: "mailto:support@cointrac.xyz",
         comingSoon: true,
       },
     ],
+    quotasHeading: "Credit & Quota Rules",
+    quotas: [
+      {
+        label: "API Key Ceiling",
+        value: "5 keys · 60 req/m",
+        detail: "Each verified account can mint up to 5 active keys with scoped revocation and per-key rate limiting.",
+      },
+      {
+        label: "Response Cache",
+        value: "0 CMC credits",
+        detail: "Cache hits set cache_hit: true and spend zero upstream credits while keeping original timestamps.",
+      },
+      {
+        label: "Zero-Credit Reads",
+        value: "Capabilities & Gems",
+        detail: "/v1/capabilities, get_capabilities, and account-scoped Hidden Gem MCP reads consume 0 CMC credits.",
+      },
+      {
+        label: "BYOK Key Handling",
+        value: "RAM-only · No logs",
+        detail: "x-cmc-api-key stays strictly in request memory for upstream CMC calls and is stripped from audit logs.",
+      },
+    ],
     byokEyebrow: "Upstream CMC Limits & BYOK",
-    byokTitle: "Need 365-day historical OHLCV, beta, or max drawdown?",
+    byokTitle: "Need 365-day historical OHLCV, beta, or v5 derivatives?",
     byokBody:
-      "CoinMarketCap restricts /v2/cryptocurrency/ohlcv/historical on Basic and Startup keys. On those upstream tiers, get_historical_performance returns TIER_RESTRICTED with null risk metrics instead of guessing. Pass your own higher-tier CoinMarketCap key in memory via the x-cmc-api-key header (BYOK) in the Playground or REST requests.",
+      "CoinMarketCap restricts /v2/cryptocurrency/ohlcv/historical and certain derivatives endpoints on Basic and Startup keys. On those tiers, get_historical_performance returns TIER_RESTRICTED with null risk metrics and analyze_derivatives falls back transparently to a spot-stress proxy. Pass your own higher-tier CoinMarketCap key in memory via x-cmc-api-key (BYOK) in the Playground or REST calls.",
     byokPlaygroundCta: "Test BYOK in Playground",
     byokDocsCta: "Read auth & tier docs",
     faqTitle: "Pricing & quota questions",
@@ -151,9 +183,10 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Hingga 5 API key aktif per akun",
           "60 request / menit per kunci aktif",
-          "10 endpoint REST intelijen inti + /v1/capabilities",
+          "10 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
           "14 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
-          "Scan Hidden Gem Discovery & checkpoint outcome",
+          "Skoring Hidden Gem V1.2 (Momentum, Tradeability, Risk + Decision Band)",
+          "CoinTrac AI Analyst (kuota harian berbasis bukti)",
           "0 kredit terpakai saat mengenai cache respons CoinTrac",
         ],
         ctaLabel: "Buat akun gratis",
@@ -193,15 +226,38 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
           "OAuth enterprise & streaming log audit",
           "Saluran dukungan engineering langsung",
         ],
-        ctaLabel: "Segera hadir — hubungi support@cointrac.xyz",
-        ctaHref: "/docs",
+        ctaLabel: "Segera hadir — hubungi email tim",
+        ctaHref: "mailto:support@cointrac.xyz",
         comingSoon: true,
       },
     ],
+    quotasHeading: "Aturan Kredit & Kuota",
+    quotas: [
+      {
+        label: "Batas API Key",
+        value: "5 kunci · 60 req/m",
+        detail: "Setiap akun terverifikasi dapat membuat hingga 5 kunci aktif dengan pencabutan granular dan rate limit per kunci.",
+      },
+      {
+        label: "Cache Respons",
+        value: "0 kredit CMC",
+        detail: "Cache hit menandai cache_hit: true tanpa memotong kredit upstream sambil tetap menjaga timestamp asli sumber.",
+      },
+      {
+        label: "Read Tanpa Kredit",
+        value: "Capabilities & Gems",
+        detail: "/v1/capabilities, get_capabilities, dan pembacaan Hidden Gem berbasis akun lewat MCP memakan 0 kredit CMC.",
+      },
+      {
+        label: "Keamanan BYOK",
+        value: "Hanya RAM · Tanpa log",
+        detail: "Header x-cmc-api-key hanya berada di memori saat panggilan upstream dan otomatis dihapus dari evidence_records.",
+      },
+    ],
     byokEyebrow: "Batas Tier CMC & BYOK",
-    byokTitle: "Butuh data OHLCV historis 365 hari, beta, atau max drawdown?",
+    byokTitle: "Butuh data OHLCV historis 365 hari, beta, atau derivatif v5?",
     byokBody:
-      "CoinMarketCap membatasi endpoint /v2/cryptocurrency/ohlcv/historical pada tier Basic dan Startup. Pada tier tersebut, get_historical_performance mengembalikan TIER_RESTRICTED dengan metrik risiko null—tanpa menebak angka. Anda dapat mengirimkan kunci CMC tier lebih tinggi di memori melalui header x-cmc-api-key (BYOK) lewat Playground maupun request REST.",
+      "CoinMarketCap membatasi endpoint /v2/cryptocurrency/ohlcv/historical dan beberapa data derivatif pada tier Basic dan Startup. Pada tier tersebut, get_historical_performance mengembalikan TIER_RESTRICTED dengan metrik risiko null dan analyze_derivatives beralih jujur ke proxy spot-stress. Kirimkan kunci CMC tier lebih tinggi di memori melalui header x-cmc-api-key (BYOK) lewat Playground maupun request REST.",
     byokPlaygroundCta: "Uji BYOK di Playground",
     byokDocsCta: "Baca panduan auth & tier",
     faqTitle: "Pertanyaan soal harga & kuota",

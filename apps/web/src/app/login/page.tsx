@@ -71,11 +71,11 @@ export default function LoginPage({ searchParams }: { searchParams: LoginSearchP
   return (
     <main
       id="content"
-      className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-4 py-10 sm:px-6"
+      className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center px-4 py-12 sm:px-6"
     >
       <Suspense
         fallback={
-          <div className="ct-surface-featured h-[420px] w-full animate-pulse rounded-[18px]" />
+          <div className="ct-surface-featured h-[380px] w-full animate-pulse rounded-[16px]" aria-busy="true" />
         }
       >
         <LoginContent searchParams={searchParams} />

@@ -9,8 +9,10 @@ import {
   ShieldAlert,
   Star,
 } from "lucide-react";
+import { CoinLogo } from "@/components/coin-logo";
+import { TradingDisclaimer } from "@/components/trading-disclaimer";
 import { Modal } from "@/components/ui/modal";
-import { Badge, Button, Skeleton } from "@/components/ui/primitives";
+import { Badge, Button, Skeleton, type BadgeTone } from "@/components/ui/primitives";
 import {
   formatCompactUsd,
   formatPct,
@@ -33,6 +35,21 @@ function scoreBarColor(score: number | null): string {
   if (score >= 80) return "bg-positive";
   if (score >= 65) return "bg-primary";
   return "bg-warning";
+}
+
+function parseProviderCmcId(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function decisionBandTone(band: string | null | undefined): BadgeTone {
+  const b = (band ?? "").toUpperCase();
+  if (b.includes("ACTION") || b.includes("HIGH") || b.includes("STRONG")) return "positive";
+  if (b.includes("WATCH") || b.includes("MONITOR")) return "brand";
+  if (b.includes("WAIT") || b.includes("HOLD") || b.includes("CAUTION")) return "warning";
+  if (b.includes("AVOID") || b.includes("REJECT")) return "destructive";
+  return "neutral";
 }
 
 function formatObservedValue(value: unknown): string {
@@ -108,7 +125,7 @@ export function HiddenGemDetailModal({
                 type="button"
                 disabled={loading}
                 onClick={() => onSelectVariant(variant.id)}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
                   active
                     ? "border-primary/50 bg-primary/12 text-foreground"
                     : "border-border bg-card-elevated text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -140,20 +157,31 @@ export function HiddenGemDetailModal({
         <div className="space-y-5 text-xs">
           {/* Header KPI Strip */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-border bg-card-elevated p-3.5">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Badge tone={eligibilityBadgeTone(c.eligibility_status)}>
-                {c.eligibility_status}
-              </Badge>
-              <Badge tone={confidenceBadgeTone(c.confidence_level)}>
-                {c.confidence_level}
-              </Badge>
-              <Badge tone="neutral">{c.classification}</Badge>
-              <Badge tone="neutral">{c.liquidity_mode}</Badge>
-              {c.badges.map((badge) => (
-                <Badge key={badge} tone="brand">
-                  {badge}
+            <div className="flex flex-wrap items-center gap-2">
+              <CoinLogo
+                cmcId={parseProviderCmcId(c.canonical_provider_id)}
+                symbol={c.symbol}
+                name={c.name}
+                size="md"
+              />
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge tone={eligibilityBadgeTone(c.eligibility_status)}>
+                  {c.eligibility_status}
                 </Badge>
-              ))}
+                <Badge tone={confidenceBadgeTone(c.confidence_level)}>
+                  {c.confidence_level}
+                </Badge>
+                {c.decision_band ? (
+                  <Badge tone={decisionBandTone(c.decision_band)}>{c.decision_band}</Badge>
+                ) : null}
+                <Badge tone="neutral">{c.classification}</Badge>
+                <Badge tone="neutral">{c.liquidity_mode}</Badge>
+                {c.badges.map((badge) => (
+                  <Badge key={badge} tone="brand">
+                    {badge}
+                  </Badge>
+                ))}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               {c.source_timestamp ? (
@@ -179,7 +207,7 @@ export function HiddenGemDetailModal({
           </div>
 
           {/* Core Metrics & Confidence Sub-Scores */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
             <div className="rounded-[10px] border border-border bg-card p-3">
               <p className="text-[11px] text-subtle-foreground">
                 {locale === "id" ? "Skor Penyesuaian" : "Adjusted Score"}
@@ -241,7 +269,44 @@ export function HiddenGemDetailModal({
             </div>
           </div>
 
+          {c.momentum_score != null ||
+          c.tradeability_score != null ||
+          c.risk_score != null ||
+          c.decision_band ? (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+              <div className="rounded-[10px] border border-border bg-card px-3 py-2.5">
+                <p className="text-[10.5px] text-subtle-foreground">Decision Band</p>
+                <div className="mt-1">
+                  {c.decision_band ? (
+                    <Badge tone={decisionBandTone(c.decision_band)}>{c.decision_band}</Badge>
+                  ) : (
+                    <span className="font-mono text-xs text-muted-foreground">—</span>
+                  )}
+                </div>
+              </div>
+              <div className="rounded-[10px] border border-border bg-card px-3 py-2.5">
+                <p className="text-[10.5px] text-subtle-foreground">Momentum Pillar</p>
+                <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                  {formatScore(c.momentum_score)}
+                </p>
+              </div>
+              <div className="rounded-[10px] border border-border bg-card px-3 py-2.5">
+                <p className="text-[10.5px] text-subtle-foreground">Tradeability Pillar</p>
+                <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                  {formatScore(c.tradeability_score)}
+                </p>
+              </div>
+              <div className="rounded-[10px] border border-border bg-card px-3 py-2.5">
+                <p className="text-[10.5px] text-subtle-foreground">Risk Score</p>
+                <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-foreground">
+                  {formatScore(c.risk_score)}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {/* Forward Outcome Checkpoint Ledger */}
+          <TradingDisclaimer variant="contextual" context="entry_validation" expandable />
           {cp ? (
             <div className="rounded-[12px] border border-border bg-card p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">

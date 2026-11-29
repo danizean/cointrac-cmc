@@ -20,7 +20,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { runIntelligenceTool } from "@/lib/api";
 import {
   PLAYGROUND_PRESETS,
@@ -48,19 +48,27 @@ import type { EvidenceEnvelope, RankBy, SectorSlug, ToolName } from "@/lib/types
 import { workspaceCopy } from "@/lib/workspace-copy";
 import { ApiNotice } from "./api-notice";
 import { useAppPreferences } from "./app-preferences";
+import { CoinLogo } from "./coin-logo";
 import { CopyButton } from "./copy-button";
 import {
   EnvelopeEvidenceView,
   EnvelopeFormattedReport,
 } from "./envelope-report";
 import { JsonViewer } from "./json-viewer";
+import { CoinCombobox } from "./workspace/coin-combobox";
 
 type OutputTab = "report" | "json" | "evidence" | "request";
 type OutputSourceMode = "sample" | "live";
 type RequestSnippetLang = "curl" | "mcp" | "python";
 type ToolGroupFilter = "all" | PlaygroundToolGroup["id"];
 
-const QUICK_SYMBOLS = ["BTC", "ETH", "SOL", "AVAX", "LINK"] as const;
+const QUICK_SYMBOLS: ReadonlyArray<{ symbol: string; cmcId: number }> = [
+  { symbol: "BTC", cmcId: 1 },
+  { symbol: "ETH", cmcId: 1027 },
+  { symbol: "SOL", cmcId: 5426 },
+  { symbol: "AVAX", cmcId: 5805 },
+  { symbol: "LINK", cmcId: 1975 },
+];
 const QUICK_SYMBOL_SETS = ["SOL, AVAX, NEAR", "BTC, ETH, SOL"] as const;
 const MAX_HISTORY_ITEMS = 5;
 
@@ -126,7 +134,7 @@ function parseOptionalNumber(raw: string): number | null {
 }
 
 const INPUT_CLASS =
-  "mt-1.5 min-h-11 sm:min-h-10 w-full rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none";
+  "mt-1.5 min-h-11 sm:min-h-10 w-full rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-base sm:text-xs text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none";
 
 export interface PlaygroundConsoleProps {
   initialAuthenticated?: boolean;
@@ -177,11 +185,15 @@ export function PlaygroundConsole({
   const [runSeq, setRunSeq] = useState(0);
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
   const [runHistory, setRunHistory] = useState<RunOutcome[]>([]);
+  const mountedRef = useRef(true);
+  const activeReqSeqRef = useRef(0);
+  const outputRef = useRef<HTMLElement | null>(null);
 
   const currentToolMeta =
     TOOL_CATALOG.find((item) => item.name === selectedTool) ?? TOOL_CATALOG[0];
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -207,7 +219,7 @@ export function PlaygroundConsole({
 
     void Promise.all([probeAccountSession(), probeSession()]).then(
       ([acct, backend]) => {
-        if (cancelled) return;
+        if (cancelled || !mountedRef.current) return;
         setAccountAuth(acct.status);
         setAccountEmail(acct.email);
         setSession(backend);
@@ -215,8 +227,15 @@ export function PlaygroundConsole({
     );
     return () => {
       cancelled = true;
+      mountedRef.current = false;
     };
   }, []);
+
+  function scrollToOutputOnMobile() {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      outputRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
 
   const isSignedIn =
     accountAuth === "authenticated" || session === "authenticated";
@@ -352,14 +371,17 @@ export function PlaygroundConsole({
     label: string,
   ) {
     if (!(await ensureSession())) return;
+    const reqSeq = ++activeReqSeqRef.current;
     setRunning(true);
     setOutputSource("live");
     if (outputTab === "request") {
       setOutputTab("report");
     }
+    scrollToOutputOnMobile();
     const res = await runIntelligenceTool(tool, params, {
       byok: byokKey || undefined,
     });
+    if (!mountedRef.current || activeReqSeqRef.current !== reqSeq) return;
     setRunning(false);
 
     if (!res.ok) {
@@ -428,6 +450,7 @@ export function PlaygroundConsole({
       if (outputTab === "request") {
         setOutputTab("report");
       }
+      scrollToOutputOnMobile();
       return;
     }
 
@@ -437,11 +460,13 @@ export function PlaygroundConsole({
     }
 
     if (!(await ensureSession())) return;
+    const reqSeq = ++activeReqSeqRef.current;
     setRunning(true);
     setOutputSource("live");
     if (outputTab === "request") {
       setOutputTab("report");
     }
+    scrollToOutputOnMobile();
     const [first, second] = await Promise.all([
       runIntelligenceTool(preset.primaryTool, params, {
         byok: byokKey || undefined,
@@ -450,6 +475,7 @@ export function PlaygroundConsole({
         byok: byokKey || undefined,
       }),
     ]);
+    if (!mountedRef.current || activeReqSeqRef.current !== reqSeq) return;
     const totalLatency = Math.max(first.latencyMs, second.latencyMs);
     setRunning(false);
 
@@ -546,9 +572,15 @@ export function PlaygroundConsole({
     "{symbol}",
     encodeURIComponent(symbol.trim().toUpperCase() || "SOL"),
   );
+  const getQueryEntries = Object.entries(liveParams).filter(
+    ([, val]) => val !== null && val !== undefined && String(val).length > 0,
+  );
+  const getQueryString = getQueryEntries
+    .map(([key, val]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(val))}`)
+    .join("&");
   const liveCurl =
     currentToolMeta.method === "GET"
-      ? `curl -sf -H "x-cointrac-key: <YOUR_COINTRAC_API_KEY>" \\\n  "${apiBase}${resolvedGetPath}"`
+      ? `curl -sf -H "x-cointrac-key: <YOUR_COINTRAC_API_KEY>" \\\n  "${apiBase}${resolvedGetPath}${getQueryString ? `?${getQueryString}` : ""}"`
       : `curl -sf -X POST \\\n  -H "x-cointrac-key: <YOUR_COINTRAC_API_KEY>" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(liveParams)}' \\\n  "${apiBase}${currentToolMeta.restPath}"`;
 
   const liveMcpPayload = JSON.stringify(
@@ -567,7 +599,7 @@ export function PlaygroundConsole({
 
   const livePythonSnippet =
     currentToolMeta.method === "GET"
-      ? `import httpx\n\nresp = httpx.get(\n    "${apiBase}${resolvedGetPath}",\n    headers={"x-cointrac-key": "<YOUR_COINTRAC_API_KEY>"},\n    params={"quote_currency": ${JSON.stringify(liveParams.quote_currency ?? "USD")}},\n)\nenvelope = resp.json()\nprint(envelope["status"], envelope["evidence"]["evidence_id"])`
+      ? `import httpx\n\nresp = httpx.get(\n    "${apiBase}${resolvedGetPath}",\n    headers={"x-cointrac-key": "<YOUR_COINTRAC_API_KEY>"},\n    params=${JSON.stringify(liveParams, null, 4)},\n)\nenvelope = resp.json()\nprint(envelope["status"], envelope["evidence"]["evidence_id"])`
       : `import httpx\n\nresp = httpx.post(\n    "${apiBase}${currentToolMeta.restPath}",\n    headers={"x-cointrac-key": "<YOUR_COINTRAC_API_KEY>"},\n    json=${JSON.stringify(liveParams, null, 4)},\n)\nenvelope = resp.json()\nprint(envelope["status"], envelope["evidence"]["evidence_id"])`;
 
   const snippetContent =
@@ -580,7 +612,7 @@ export function PlaygroundConsole({
   return (
     <div className="space-y-6">
       {/* Interactive Onboarding Strip + Auth Banner */}
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-3 sm:gap-3">
         {[
           {
             step: "01",
@@ -618,7 +650,7 @@ export function PlaygroundConsole({
         ].map((guide) => (
           <div
             key={guide.step}
-            className="ct-surface-card flex items-start gap-3 rounded-[14px] px-4 py-3"
+            className="ct-surface-card flex items-start gap-3 rounded-[14px] px-3.5 py-2.5 sm:px-4 sm:py-3"
           >
             <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/12 font-mono text-[11px] font-bold text-link">
               {guide.step}
@@ -704,7 +736,7 @@ export function PlaygroundConsole({
           </span>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
           {PLAYGROUND_PRESETS.map((preset) => {
             const active = activePresetId === preset.id;
             const Icon =
@@ -717,12 +749,13 @@ export function PlaygroundConsole({
               <button
                 key={preset.id}
                 type="button"
+                aria-pressed={active}
                 disabled={running}
                 onClick={() => handleRunPreset(preset)}
-                className={`ct-surface-card group flex cursor-pointer flex-col justify-between rounded-[14px] p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`ct-surface-card group flex cursor-pointer flex-col justify-between rounded-[14px] p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:p-3.5 ${
                   active
                     ? "border-primary/60 bg-card-elevated ring-1 ring-primary/40"
-                    : ""
+                    : "hover:border-border-strong"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -797,7 +830,7 @@ export function PlaygroundConsole({
               <div
                 role="group"
                 aria-label="Filter tools by category"
-                className="flex flex-wrap gap-1.5"
+                className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0"
               >
                 {(
                   [
@@ -813,8 +846,9 @@ export function PlaygroundConsole({
                     <button
                       key={tab.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setGroupFilter(tab.id)}
-                      className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-medium transition-colors ${
+                      className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[10.5px] font-medium transition-colors ${
                         active
                           ? "border-primary/60 bg-primary/15 text-link"
                           : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
@@ -830,7 +864,7 @@ export function PlaygroundConsole({
               <div
                 role="listbox"
                 aria-label={t.playground.toolRunnerLabel}
-                className="grid max-h-[260px] gap-1.5 overflow-y-auto pr-1"
+                className="grid max-h-[240px] gap-1.5 overflow-y-auto pr-1 lg:max-h-[340px]"
               >
                 {TOOL_CATALOG.filter((tool) =>
                   visibleToolNames.includes(tool.name),
@@ -956,36 +990,40 @@ export function PlaygroundConsole({
               {(selectedTool === "analyze_asset" ||
                 selectedTool === "get_historical_performance" ||
                 selectedTool === "analyze_derivatives") && (
-                <div>
+                <div className="space-y-2">
                   <label
-                    htmlFor="single-symbol"
+                    id="playground-single-symbol-label"
                     className="block font-mono text-[11px] uppercase tracking-wide text-muted-foreground"
                   >
-                    Asset Symbol
+                    {locale === "id" ? "Aset Koin" : "Asset Coin"}
                   </label>
-                  <input
-                    id="single-symbol"
-                    type="text"
+                  <CoinCombobox
                     value={symbol}
-                    onChange={(e) => setSymbol(e.target.value)}
-                    placeholder="SOL"
-                    className={INPUT_CLASS}
+                    locale={locale}
+                    labelId="playground-single-symbol-label"
+                    disabled={running}
+                    onSelect={(sym) => setSymbol(sym)}
                   />
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {QUICK_SYMBOLS.map((sym) => (
-                      <button
-                        key={sym}
-                        type="button"
-                        onClick={() => setSymbol(sym)}
-                        className={`cursor-pointer rounded-[6px] border px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
-                          symbol.trim().toUpperCase() === sym
-                            ? "border-primary/50 bg-primary/12 text-link"
-                            : "border-border bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
-                        }`}
-                      >
-                        {sym}
-                      </button>
-                    ))}
+                  <div className="flex max-w-full items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+                    {QUICK_SYMBOLS.map((coin) => {
+                      const active = symbol.trim().toUpperCase() === coin.symbol;
+                      return (
+                        <button
+                          key={coin.symbol}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setSymbol(coin.symbol)}
+                          className={`inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[10.5px] font-medium transition-colors ${
+                            active
+                              ? "border-primary/50 bg-primary/12 text-link"
+                              : "border-border bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                          }`}
+                        >
+                          <CoinLogo cmcId={coin.cmcId} symbol={coin.symbol} size="sm" />
+                          <span>{coin.symbol}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1274,7 +1312,7 @@ export function PlaygroundConsole({
                     value={byokKey}
                     onChange={(e) => setByokKey(e.target.value)}
                     placeholder={t.playground.byokPlaceholder}
-                    className="min-w-0 flex-1 rounded-xl border border-border bg-card-elevated px-3 py-2 font-mono text-xs text-foreground"
+                    className="min-h-11 sm:min-h-10 min-w-0 flex-1 rounded-xl border border-border bg-card-elevated px-3 font-mono text-base sm:text-xs text-foreground"
                   />
                   {byokKey && (
                     <button
@@ -1297,15 +1335,16 @@ export function PlaygroundConsole({
 
         {/* Right Output Studio */}
         <section
+          ref={outputRef}
           aria-labelledby="output-heading"
-          className="space-y-4 lg:col-span-8"
+          className="space-y-4 lg:col-span-8 scroll-mt-20"
         >
           {/* Output Studio Header: Tabs + Sample/Live Toggle + Status */}
-          <div className="ct-surface-featured flex flex-wrap items-center justify-between gap-3 rounded-[16px] px-4 py-3">
+          <div className="ct-surface-featured flex flex-wrap items-center justify-between gap-2.5 rounded-[16px] px-3.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
             <div
               role="tablist"
               aria-label="Playground output views"
-              className="inline-flex flex-wrap items-center gap-1 rounded-[10px] border border-border bg-background/70 p-1"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-[10px] border border-border bg-background/70 p-1"
             >
               {(
                 [
@@ -1326,7 +1365,7 @@ export function PlaygroundConsole({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setOutputTab(tab.id)}
-                    className={`cursor-pointer whitespace-nowrap rounded-[7px] px-3 py-1.5 font-mono text-xs font-medium transition-colors ${
+                    className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-[7px] px-3 py-1 font-mono text-xs font-medium transition-colors ${
                       active
                         ? "bg-primary text-white shadow-sm"
                         : "text-muted-foreground hover:text-foreground"
@@ -1403,32 +1442,50 @@ export function PlaygroundConsole({
 
           {/* Session Run History Bar */}
           {runHistory.length > 0 && (
-            <div className="ct-surface-card flex flex-wrap items-center gap-2 rounded-[12px] px-3.5 py-2.5">
-              <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
-                <History className="h-3.5 w-3.5" aria-hidden="true" />
-                {locale === "id" ? "Riwayat Sesi:" : "Session Runs:"}
-              </span>
-              {runHistory.map((item) => {
-                const isSelected = showingLive && outcome?.id === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setOutcome(item);
-                      setOutputSource("live");
-                      setSelectedTool(item.tool);
-                    }}
-                    className={`cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition-colors ${
-                      isSelected
-                        ? "border-positive/60 bg-positive/15 font-semibold text-positive"
-                        : "border-border bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
-                    }`}
-                  >
-                    {item.label} · {formatDurationMs(item.latencyMs)}
-                  </button>
-                );
-              })}
+            <div className="ct-surface-card flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2.5">
+              <div className="flex max-w-full flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
+                  <History className="h-3.5 w-3.5" aria-hidden="true" />
+                  {locale === "id" ? "Riwayat Sesi:" : "Session Runs:"}
+                </span>
+                {runHistory.map((item) => {
+                  const isSelected = showingLive && outcome?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setOutcome(item);
+                        setOutputSource("live");
+                        setSelectedTool(item.tool);
+                      }}
+                      className={`min-h-8 cursor-pointer rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition-colors ${
+                        isSelected
+                          ? "border-positive/60 bg-positive/15 font-semibold text-positive"
+                          : "border-border bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                      }`}
+                    >
+                      {item.label} · {formatDurationMs(item.latencyMs)}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRunHistory([]);
+                  try {
+                    window.sessionStorage.removeItem("ct_playground_history_v1");
+                  } catch {
+                    // Ignore storage errors.
+                  }
+                }}
+                aria-label={locale === "id" ? "Hapus riwayat sesi" : "Clear session history"}
+                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-border px-2.5 font-mono text-[10.5px] text-subtle-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>{locale === "id" ? "Bersihkan" : "Clear"}</span>
+              </button>
             </div>
           )}
 

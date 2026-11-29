@@ -10,7 +10,14 @@ from tests.test_services import STATUS, Scripted, coin, common_handlers, envelop
 
 from app.adapters.normalizer import parse_derivatives_pairs
 from app.mcp.server import mcp
-from app.quant.hidden_gems import normalize_factor_weights
+from app.quant.hidden_gems import (
+    BenchmarkDistribution,
+    HistoricalIndicators,
+    SnapshotInput,
+    derive_dimension_scores,
+    normalize_factor_weights,
+    score_candidate,
+)
 from app.quant.metrics import (
     MOMENTUM_SIGMOID_SCALE_PCT,
     MOMENTUM_WEIGHTS,
@@ -26,6 +33,7 @@ from app.quant.screening import classify_asset_universe
 from app.schemas.envelope import DataMode, EvidenceStatus
 from app.schemas.hidden_gems import HiddenGemQualityStatsInput
 from app.schemas.tools import (
+    AnalyzeAssetInput,
     AnalyzeMomentumInput,
     DerivativesAnalysisInput,
     DetectAnomaliesInput,
@@ -44,6 +52,7 @@ from app.services.intelligence import (
     CapabilityMap,
     SectorBook,
     ServiceDeps,
+    analyze_asset,
     analyze_derivatives,
     analyze_momentum,
     detect_market_anomalies,
@@ -64,6 +73,7 @@ def _deriv_pair(
     oi: float = 200_000_000.0,
     index_price: float | None = 1650.0,
     index_basis: float | None = 0.0,
+    funding_rate: float | None = 0.0001,
     outlier: bool = False,
     exclusions: list[str] | None = None,
     last_updated: str | None = "2026-11-29T10:00:00Z",
@@ -95,7 +105,7 @@ def _deriv_pair(
                 "price": price,
                 "index_price": index_price,
                 "index_basis": index_basis,
-                "funding_rate": 0.0001,
+                "funding_rate": funding_rate,
                 "last_updated": last_updated,
             }
         ],
@@ -646,3 +656,194 @@ async def test_phase7_mcp_contract_14_tools_schemas_and_error_safety() -> None:
     # Invalid input parameter rejects via ToolError cleanly
     with pytest.raises(ToolError):
         await mcp.call_tool("compare_assets", {"symbols": ["BTC"]})
+
+
+@pytest.mark.asyncio
+async def test_v12_canonical_resolver_distinguishes_map_fallback_from_symbol_not_found() -> None:
+    handlers = common_handlers()
+
+    def map_handler(params):
+        sym = str((params or {}).get("symbol") or "").upper()
+        if "OPG" in sym:
+            return {
+                "status": STATUS,
+                "data": [{"id": 99123, "symbol": "OPG", "rank": 420}],
+            }
+        return {"status": STATUS, "data": []}
+
+    def quotes_handler(params):
+        ids_param = str((params or {}).get("id") or "")
+        data: dict[str, object] = {}
+        if "99123" in ids_param:
+            data["99123"] = coin(
+                99123, "OPG", 12.0, market_cap=80_000_000.0, volume=4_000_000.0, tags=["ai"]
+            )
+        if "1" in ids_param.split(","):
+            data["1"] = coin(1, "BTC", 2.0, market_cap=1.8e12, volume=3e10, tags=["layer-1"])
+        return {"status": STATUS, "data": data}
+
+    handlers["/v1/cryptocurrency/map"] = map_handler
+    handlers["/v2/cryptocurrency/quotes/latest"] = quotes_handler
+    deps, _ = envelope_deps(Scripted(handlers))
+
+    opg_res = await analyze_asset(AnalyzeAssetInput(symbol="OPG"), deps=deps)
+    assert opg_res.data.cmc_id == 99123
+    assert opg_res.data.price is not None
+    assert any("ASSET_NOT_IN_INTERNAL_UNIVERSE" in lim for lim in opg_res.limitations)
+    assert "OPG was not found in market_assets" not in opg_res.limitations
+
+    missing_res = await analyze_asset(AnalyzeAssetInput(symbol="NOPECOIN"), deps=deps)
+    assert missing_res.data.cmc_id is None
+    assert missing_res.status == EvidenceStatus.INSUFFICIENT_DATA
+    assert any("SYMBOL_NOT_FOUND" in lim for lim in missing_res.limitations)
+
+
+def test_v12_hidden_gems_separated_dimensions_and_liquidity_gating() -> None:
+    now = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+    bench = BenchmarkDistribution(
+        sample_size=50,
+        rs_btc_7d=(0.0,),
+        rs_btc_30d=(0.0,),
+        rs_eth_7d=(0.0,),
+        return_24h=(0.0,),
+        return_7d=(0.0,),
+        return_30d=(0.0,),
+        momentum_accel=(0.0,),
+    )
+    liquid_winner = SnapshotInput(
+        canonical_provider_id="2001",
+        symbol="LIQWIN",
+        name="Liquid Winner",
+        identity_status="VERIFIED",
+        tags=("ai-big-data",),
+        source_timestamp=now,
+        price=2.5,
+        market_cap=120_000_000.0,
+        volume_24h=18_000_000.0,
+        return_24h=4.5,
+        return_7d=18.0,
+        return_30d=35.0,
+        rs_btc_7d=15.0,
+        rs_btc_30d=25.0,
+        rs_eth_7d=14.0,
+        date_added=now - timedelta(days=240),
+        num_market_pairs=25,
+    )
+    hist_ok = HistoricalIndicators(
+        daily_bar_count=30,
+        bars_4h_count=0,
+        has_ohlcv_candles=True,
+        has_4h_candles=False,
+        ema_20_daily=2.1,
+        ema_50_daily=1.9,
+        ema_200_daily=1.6,
+        rsi_14_daily=62.0,
+        daily_sigma_30d=0.04,
+        annualized_vol_30d=0.76,
+        volume_median_30d=8_000_000.0,
+        atr_14_daily=0.15,
+        adx_14_daily=28.0,
+        ext_atr_daily=1.1,
+        higher_high_higher_low=True,
+    )
+    scored_ok = score_candidate(
+        liquid_winner,
+        bench,
+        now=now,
+        track="EARLY",
+        horizon="SWING",
+        profile="BASIC_CAPABILITY_PROFILE",
+        regime="RANGE_CONSOLIDATION",
+        historical=hist_ok,
+    )
+    assert scored_ok.momentum_score is not None and scored_ok.momentum_score >= 65.0
+    assert scored_ok.tradeability_score is not None and scored_ok.tradeability_score >= 55.0
+    assert scored_ok.risk_score is not None and 0.0 <= scored_ok.risk_score <= 100.0
+    assert scored_ok.decision_band == "QUALIFIED_CANDIDATE"
+
+    # Without historical coverage, missing risk remains None -> INSUFFICIENT_DATA
+    scored_no_hist = score_candidate(
+        liquid_winner,
+        bench,
+        now=now,
+        track="EARLY",
+        horizon="SWING",
+        profile="BASIC_CAPABILITY_PROFILE",
+        regime="RANGE_CONSOLIDATION",
+    )
+    assert scored_no_hist.risk_score is None
+    assert scored_no_hist.decision_band == "INSUFFICIENT_DATA"
+
+    thin_pump = SnapshotInput(
+        canonical_provider_id="2002",
+        symbol="THINPUMP",
+        name="Thin Pump",
+        identity_status="VERIFIED",
+        tags=("memes",),
+        source_timestamp=now,
+        price=1.2,
+        market_cap=40_000_000.0,
+        volume_24h=10_000.0,
+        return_24h=40.0,
+        return_7d=85.0,
+        return_30d=120.0,
+        rs_btc_7d=80.0,
+        rs_btc_30d=110.0,
+        rs_eth_7d=75.0,
+        date_added=now - timedelta(days=120),
+        num_market_pairs=2,
+    )
+    scored_thin = score_candidate(
+        thin_pump,
+        bench,
+        now=now,
+        track="EARLY",
+        horizon="SWING",
+        profile="BASIC_CAPABILITY_PROFILE",
+        regime="RANGE_CONSOLIDATION",
+        historical=hist_ok,
+    )
+    assert scored_thin.decision_band == "LIQUIDITY_RESTRICTED"
+
+    # Retroactive helper derives dimensions identically from persisted dict JSON
+    comp_dict = {
+        k: {
+            "score": v.score,
+            "base_weight": v.base_weight,
+            "effective_weight": v.effective_weight,
+            "quality_status": v.quality_status,
+        }
+        for k, v in scored_ok.components.items()
+    }
+    m_s, t_s, r_s, d_b = derive_dimension_scores(
+        comp_dict,
+        penalties=[{"code": p.code, "points": p.points} for p in scored_ok.penalties],
+        eligibility_status=scored_ok.eligibility_status,
+        valid_weight_coverage=scored_ok.valid_weight_coverage,
+    )
+    assert m_s == scored_ok.momentum_score
+    assert t_s == scored_ok.tradeability_score
+    assert r_s == scored_ok.risk_score
+    assert d_b == scored_ok.decision_band
+
+
+def test_v12_derivatives_venue_concentration_and_funding_counts() -> None:
+    pairs = [
+        _deriv_pair(201, 10, "Binance", oi=600e6, funding_rate=0.0001),
+        _deriv_pair(202, 11, "OKX", oi=250e6, funding_rate=0.0002),
+        _deriv_pair(203, 12, "Bybit", oi=100e6, funding_rate=None),
+        _deriv_pair(204, 13, "Deribit", oi=50e6, funding_rate=0.00015),
+    ]
+    parsed = parse_derivatives_pairs(
+        {"data": {"num_market_pairs": 4, "market_pairs": pairs}},
+        "USD",
+        expected_symbol="ETH",
+    )
+    assert parsed.funding_rate is None
+    assert parsed.venue_count == 4
+    assert parsed.top1_venue_oi_share_pct == pytest.approx(60.0)
+    assert parsed.top3_venue_oi_share_pct == pytest.approx(95.0)
+    # 60^2 + 25^2 + 10^2 + 5^2 = 3600 + 625 + 100 + 25 = 4350.0
+    assert parsed.venue_hhi == pytest.approx(4350.0)
+    assert parsed.funding_observations_count == 3
+    assert parsed.funding_missing_count == 1

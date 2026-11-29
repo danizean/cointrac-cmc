@@ -23,8 +23,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
-import { EngineStatusPill } from "@/components/engine-status-pill";
 import { CoinTracMark } from "@/components/site-header";
+import { TradingDisclaimer } from "@/components/trading-disclaimer";
 import { Breadcrumb } from "@/components/ui/primitives";
 import { workspaceCopy } from "@/lib/workspace-copy";
 import {
@@ -63,31 +63,39 @@ function SidebarNav({
   const marketActive = isMarketIntelligencePath(pathname);
 
   return (
-    <div className={`flex flex-col gap-6 ${collapsed ? "px-2" : "px-3"}`}>
+    <div className="flex flex-col gap-5 px-3">
       {WORKSPACE_GROUPS.map((group) => {
         const items = WORKSPACE_NAV_ITEMS.filter((item) => item.group === group.id);
         return (
           <div key={group.id}>
-            {collapsed ? null : (
-              <p className="px-2.5 pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-subtle-foreground">
+            <div
+              aria-hidden={collapsed}
+              className={`grid motion-safe:transition-[grid-template-rows,opacity,margin] motion-safe:duration-200 ease-out ${
+                collapsed
+                  ? "mb-0 grid-rows-[0fr] opacity-0"
+                  : "mb-1.5 grid-rows-[1fr] opacity-100"
+              }`}
+            >
+              <p className="overflow-hidden whitespace-nowrap px-2.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-subtle-foreground">
                 {group.label[locale]}
               </p>
-            )}
+            </div>
             <nav aria-label={group.label[locale]} className="flex flex-col gap-1">
               {items.map((item) => {
                 const active = isWorkspaceNavActive(item, pathname);
                 const Icon = NAV_ICONS[item.id];
                 const label = item.label[locale];
+                const showSubRoutes = !collapsed && item.id === "market" && marketActive;
                 return (
-                  <div key={item.id} className="space-y-1">
+                  <div key={item.id}>
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
                       aria-label={label}
                       title={collapsed ? label : undefined}
                       onClick={onNavigate}
-                      className={`relative flex min-h-11 sm:min-h-10 items-center rounded-[10px] border text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
-                        collapsed ? "justify-center px-0" : "gap-2.5 px-3"
+                      className={`relative flex min-h-11 sm:min-h-10 items-center overflow-hidden rounded-[10px] border pl-[15px] pr-3 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                        collapsed ? "gap-0" : "gap-3"
                       } ${
                         active
                           ? "border-primary/40 bg-primary/12 font-semibold text-foreground"
@@ -104,31 +112,49 @@ function SidebarNav({
                         className={`h-4 w-4 shrink-0 ${active ? "text-link" : "text-subtle-foreground"}`}
                         aria-hidden="true"
                       />
-                      <span className={collapsed ? "sr-only" : "truncate"}>{label}</span>
+                      <span
+                        className={`min-w-0 truncate whitespace-nowrap motion-safe:transition-[opacity,max-width] motion-safe:duration-200 ${
+                          collapsed ? "max-w-0 opacity-0" : "max-w-[176px] opacity-100"
+                        }`}
+                      >
+                        {label}
+                      </span>
                     </Link>
 
-                    {!collapsed && item.id === "market" && marketActive ? (
-                      <ul className="ml-4 space-y-0.5 border-l border-border pl-2.5">
-                        {MARKET_SUB_ROUTES.map((sub) => {
-                          const subActive = pathname === sub.href;
-                          return (
-                            <li key={sub.href}>
-                              <Link
-                                href={sub.href}
-                                onClick={onNavigate}
-                                aria-current={subActive ? "page" : undefined}
-                                className={`flex min-h-9 items-center rounded-[8px] px-2.5 text-xs transition-colors ${
-                                  subActive
-                                    ? "bg-muted font-semibold text-link"
-                                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                                }`}
-                              >
-                                <span className="truncate">{sub.label[locale]}</span>
-                              </Link>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                    {item.id === "market" ? (
+                      <div
+                        aria-hidden={!showSubRoutes}
+                        className={`grid motion-safe:transition-[grid-template-rows,opacity,margin] motion-safe:duration-200 ease-out ${
+                          showSubRoutes
+                            ? "mt-1 grid-rows-[1fr] opacity-100"
+                            : "pointer-events-none mt-0 grid-rows-[0fr] opacity-0"
+                        }`}
+                      >
+                        <ul className="ml-4 space-y-0.5 overflow-hidden border-l border-border pl-2.5">
+                          {MARKET_SUB_ROUTES.map((sub) => {
+                            const subActive = pathname === sub.href;
+                            return (
+                              <li key={sub.href}>
+                                <Link
+                                  href={sub.href}
+                                  tabIndex={showSubRoutes ? undefined : -1}
+                                  onClick={onNavigate}
+                                  aria-current={subActive ? "page" : undefined}
+                                  className={`flex min-h-9 items-center rounded-[8px] px-2.5 text-xs transition-colors ${
+                                    subActive
+                                      ? "bg-muted font-semibold text-link"
+                                      : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                                  }`}
+                                >
+                                  <span className="truncate whitespace-nowrap">
+                                    {sub.label[locale]}
+                                  </span>
+                                </Link>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
                     ) : null}
                   </div>
                 );
@@ -141,15 +167,55 @@ function SidebarNav({
   );
 }
 
+function SidebarAccountLink({
+  email,
+  locale,
+  collapsed = false,
+  onNavigate,
+}: {
+  email: string;
+  locale: "en" | "id";
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <Link
+      href="/app/settings"
+      title={collapsed ? email : undefined}
+      aria-label={collapsed ? email : undefined}
+      onClick={onNavigate}
+      className={`flex items-center overflow-hidden border-t border-border/80 bg-background/40 py-3 pr-3 pl-[21px] transition-colors hover:bg-muted/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary ${
+        collapsed ? "gap-0" : "gap-2.5"
+      }`}
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/12 font-mono text-[11px] font-semibold uppercase text-link">
+        {(email[0] ?? "U").toUpperCase()}
+      </span>
+      <div
+        className={`min-w-0 overflow-hidden whitespace-nowrap motion-safe:transition-[opacity,max-width] motion-safe:duration-200 ${
+          collapsed ? "max-w-0 opacity-0" : "max-w-[176px] opacity-100"
+        }`}
+      >
+        <p className="truncate font-mono text-xs font-medium text-foreground" title={email}>
+          {email}
+        </p>
+        <p className="text-[11px] text-subtle-foreground">
+          {locale === "id" ? "Akun terverifikasi" : "Verified account"}
+        </p>
+      </div>
+    </Link>
+  );
+}
+
 function MarketSubNav({ pathname }: { pathname: string }) {
   const { locale } = useAppPreferences();
 
   return (
     <div className="tg-glass-header sticky top-0 z-10 border-b border-border">
-      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 overflow-x-auto px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 overflow-x-auto px-4 sm:px-6 lg:px-8">
         <nav
           aria-label={locale === "id" ? "Alat Intelijen Pasar" : "Market Intelligence desks"}
-          className="flex items-center gap-1 py-2"
+          className="flex items-center gap-1 py-1.5"
         >
           {MARKET_SUB_ROUTES.map((route) => {
             const active = pathname === route.href;
@@ -158,7 +224,7 @@ function MarketSubNav({ pathname }: { pathname: string }) {
                 key={route.href}
                 href={route.href}
                 aria-current={active ? "page" : undefined}
-                className={`inline-flex min-h-10 sm:min-h-8 shrink-0 items-center whitespace-nowrap rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors sm:min-h-8 sm:px-3.5 ${
                   active
                     ? "border-primary/40 bg-primary/14 font-semibold text-link"
                     : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
@@ -171,7 +237,7 @@ function MarketSubNav({ pathname }: { pathname: string }) {
         </nav>
         <Link
           href="/playground"
-          className="inline-flex min-h-10 sm:min-h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card/80 px-3.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-muted hover:text-foreground"
+          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-card/80 px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-muted hover:text-foreground sm:min-h-8 sm:px-3.5"
         >
           <span>Playground</span>
           <ExternalLink className="h-3 w-3" aria-hidden="true" />
@@ -203,6 +269,8 @@ export function WorkspaceShell({
   const currentBreadcrumbLabel = breadcrumbs[breadcrumbs.length - 1]?.label ?? "Workspace";
   const showMarketSubNav = isMarketIntelligencePath(pathname);
   const fullBleedCanvas = pathname === "/app/ai" || pathname.startsWith("/app/ai/");
+  const usesPageNoticeOnly =
+    pathname === "/app/hidden-gems" || pathname.startsWith("/app/hidden-gems/");
 
   useEffect(() => {
     // The server render stays expanded. The saved preference is applied after mount.
@@ -274,144 +342,111 @@ export function WorkspaceShell({
         {copy.skip}
       </a>
 
-      {mobileOpen ? (
-        <button
-          type="button"
-          className="fixed inset-0 z-30 bg-black/65 backdrop-blur-[1px] lg:hidden"
-          aria-label={copy.closeMenu}
-          onClick={() => setMobileOpen(false)}
-        />
-      ) : null}
+      <div
+        aria-hidden={!mobileOpen}
+        onClick={() => setMobileOpen(false)}
+        className={`fixed inset-0 z-30 bg-black/60 motion-safe:transition-opacity motion-safe:duration-200 ease-out lg:hidden ${
+          mobileOpen ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
 
       <aside
         id="workspace-sidebar"
         aria-label="Workspace navigation"
-        className={`hidden h-full shrink-0 flex-col overflow-hidden border-r border-border/80 bg-card/70 motion-safe:transition-[width] motion-safe:duration-200 lg:flex ${
-          collapsed ? "w-[72px]" : "w-[252px]"
-        }`}
+        className={`hidden h-full shrink-0 flex-col overflow-hidden border-r border-border/80 bg-card/70 lg:flex ${
+          collapseReady
+            ? "motion-safe:transition-[width] motion-safe:duration-200 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)]"
+            : ""
+        } ${collapsed ? "w-[72px]" : "w-[252px]"}`}
       >
-        <div
-          className={`flex h-16 shrink-0 items-center border-b border-border/80 ${
-            collapsed ? "justify-center px-2" : "justify-between px-4"
-          }`}
-        >
-          {collapsed ? (
-            <button
-              type="button"
-              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              aria-label={copy.expandSidebar}
-              aria-expanded={false}
-              aria-controls="workspace-sidebar"
-              title={copy.expandSidebar}
-              onClick={() => setCollapsed(false)}
-            >
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-border/80 px-4">
+          <Link
+            href="/app"
+            aria-label="CoinTrac Workspace Overview"
+            tabIndex={collapsed ? -1 : undefined}
+            aria-hidden={collapsed}
+            className={`flex min-w-0 items-center overflow-hidden text-foreground motion-safe:transition-[opacity,max-width] motion-safe:duration-200 ${
+              collapsed ? "pointer-events-none max-w-0 gap-0 opacity-0" : "max-w-[164px] gap-2.5 opacity-100 hover:opacity-90"
+            }`}
+          >
+            <CoinTracMark className="h-7 w-7 shrink-0" />
+            <span className="truncate whitespace-nowrap text-[16px] font-semibold tracking-[-0.025em] text-foreground">
+              CoinTrac
+            </span>
+          </Link>
+          <button
+            type="button"
+            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            aria-label={collapsed ? copy.expandSidebar : copy.collapseSidebar}
+            aria-expanded={!collapsed}
+            aria-controls="workspace-sidebar"
+            title={collapsed ? copy.expandSidebar : copy.collapseSidebar}
+            onClick={() => setCollapsed((prev) => !prev)}
+          >
+            {collapsed ? (
               <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
-            </button>
-          ) : (
-            <>
-              <Link
-                href="/app"
-                aria-label="CoinTrac Workspace Overview"
-                className="flex min-w-0 items-center gap-2.5 text-foreground transition-opacity hover:opacity-90"
-              >
-                <CoinTracMark className="h-7 w-7 shrink-0" />
-                <span className="truncate text-[16px] font-semibold tracking-[-0.025em] text-foreground">
-                  CoinTrac
-                </span>
-              </Link>
-              <button
-                type="button"
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                aria-label={copy.collapseSidebar}
-                aria-expanded
-                aria-controls="workspace-sidebar"
-                onClick={() => setCollapsed(true)}
-              >
-                <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </>
-          )}
+            ) : (
+              <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-4">
           <SidebarNav collapsed={collapsed} />
         </div>
 
-        {collapsed ? (
-          <div className="flex justify-center border-t border-border/80 bg-background/40 py-3">
-            <Link
-              href="/app/settings"
-              title={email}
-              aria-label={email}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-primary/35 bg-primary/12 font-mono text-[11px] font-semibold uppercase text-link"
-            >
-              {(email[0] ?? "U").toUpperCase()}
-            </Link>
-          </div>
-        ) : (
-          <div className="border-t border-border/80 bg-background/40 px-4 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/12 font-mono text-[11px] font-semibold uppercase text-link">
-                {(email[0] ?? "U").toUpperCase()}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate font-mono text-xs font-medium text-foreground" title={email}>
-                  {email}
-                </p>
-                <p className="text-[11px] text-subtle-foreground">
-                  {locale === "id" ? "Akun terverifikasi" : "Verified account"}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+        <SidebarAccountLink email={email} locale={locale} collapsed={collapsed} />
       </aside>
 
-      {mobileOpen ? (
-        <aside
-          ref={asideRef}
-          id="workspace-drawer"
-          role="dialog"
-          aria-label="Workspace navigation"
-          aria-modal="true"
-          className="fixed inset-y-0 left-0 z-40 flex h-dvh w-[268px] flex-col border-r border-border bg-card shadow-lg lg:hidden"
-        >
-          <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
-            <Link
-              href="/app"
-              aria-label="CoinTrac Workspace Overview"
-              onClick={() => setMobileOpen(false)}
-              className="flex items-center gap-2.5 text-foreground"
-            >
-              <CoinTracMark className="h-7 w-7 shrink-0" />
-              <span className="text-[16px] font-semibold tracking-[-0.025em]">CoinTrac</span>
-            </Link>
-            <button
-              ref={closeDrawerBtnRef}
-              type="button"
-              className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[10px] border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              aria-label={copy.closeMenu}
-              onClick={() => setMobileOpen(false)}
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto py-4">
-            <SidebarNav onNavigate={() => setMobileOpen(false)} />
-          </div>
-          <div className="border-t border-border bg-background/40 px-4 py-3">
-            <p className="truncate font-mono text-xs text-foreground">{email}</p>
-          </div>
-        </aside>
-      ) : null}
+      <aside
+        ref={asideRef}
+        id="workspace-drawer"
+        role="dialog"
+        aria-label="Workspace navigation"
+        aria-modal="true"
+        aria-hidden={!mobileOpen}
+        inert={!mobileOpen ? true : undefined}
+        className={`fixed inset-y-0 left-0 z-40 flex h-dvh w-[268px] flex-col border-r border-border bg-card shadow-lg will-change-transform motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-[cubic-bezier(0.22,1,0.36,1)] lg:hidden ${
+          mobileOpen ? "translate-x-0" : "pointer-events-none -translate-x-full"
+        }`}
+      >
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-border px-4">
+          <Link
+            href="/app"
+            aria-label="CoinTrac Workspace Overview"
+            onClick={() => setMobileOpen(false)}
+            className="flex items-center gap-2.5 text-foreground"
+          >
+            <CoinTracMark className="h-7 w-7 shrink-0" />
+            <span className="text-[16px] font-semibold tracking-[-0.025em]">CoinTrac</span>
+          </Link>
+          <button
+            ref={closeDrawerBtnRef}
+            type="button"
+            className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[10px] border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            aria-label={copy.closeMenu}
+            onClick={() => setMobileOpen(false)}
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto py-4">
+          <SidebarNav onNavigate={() => setMobileOpen(false)} />
+        </div>
+        <SidebarAccountLink
+          email={email}
+          locale={locale}
+          onNavigate={() => setMobileOpen(false)}
+        />
+      </aside>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={mobileOpen ? true : undefined}>
-        <header className="tg-glass-header flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border px-4 sm:gap-3 sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <header className="tg-glass-header flex h-16 shrink-0 items-center justify-between gap-2 border-b border-border px-3 sm:gap-3 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
             <button
               ref={menuBtnRef}
               type="button"
-              className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-border bg-card text-foreground hover:bg-muted lg:hidden"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-border bg-card text-foreground hover:bg-muted lg:hidden"
               aria-label={copy.openMenu}
               aria-expanded={mobileOpen}
               aria-controls="workspace-drawer"
@@ -427,31 +462,15 @@ export function WorkspaceShell({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <Link
-              href="/app/ai"
-              className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
-                pathname === "/app/ai" || pathname.startsWith("/app/ai/")
-                  ? "border-primary/50 bg-primary/14 text-link"
-                  : "border-border/90 bg-card/60 text-foreground hover:border-primary/40 hover:text-link"
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-link" aria-hidden="true" />
-              <span className="hidden sm:inline">CoinTrac AI</span>
-            </Link>
-
-            <div className="hidden md:flex">
-              <EngineStatusPill compact />
-            </div>
-
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={locale === "id" ? "Cari ruang kerja (Ctrl+K)" : "Search workspace (Cmd+K)"}
-              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full border border-border/90 bg-card/60 px-3 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-muted/70 hover:text-foreground"
+              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-border/90 bg-card/60 px-0 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:bg-muted/70 hover:text-foreground sm:w-auto sm:gap-2 sm:px-3"
             >
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden lg:inline">
+              <span className="hidden md:inline">
                 {locale === "id" ? "Cari..." : "Search..."}
               </span>
               <kbd className="hidden rounded-[5px] border border-border bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-subtle-foreground sm:inline">
@@ -495,9 +514,9 @@ export function WorkspaceShell({
               <button
                 type="submit"
                 aria-label={copy.signOut}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-destructive/45 bg-destructive-soft px-3.5 text-xs font-semibold text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground"
+                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-destructive/45 bg-destructive-soft px-0 text-xs font-semibold text-destructive transition-colors hover:bg-destructive hover:text-destructive-foreground sm:w-auto sm:gap-1.5 sm:px-3.5"
               >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span className="sr-only sm:not-sr-only">{copy.signOut}</span>
               </button>
             </form>
@@ -514,6 +533,11 @@ export function WorkspaceShell({
           >
             <div className={fullBleedCanvas ? "h-full w-full" : "mx-auto w-full max-w-[1440px]"}>
               {children}
+              {!fullBleedCanvas && !usesPageNoticeOnly ? (
+                <footer className="mt-10 border-t border-border/80 pt-5">
+                  <TradingDisclaimer variant="global" />
+                </footer>
+              ) : null}
             </div>
           </main>
         </div>

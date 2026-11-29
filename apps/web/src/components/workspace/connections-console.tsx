@@ -10,7 +10,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { StatusIndicator } from "@/components/status-badges";
 import {
@@ -28,12 +28,24 @@ import {
   fetchMcpStatus,
   fetchUsage,
   type ApiKeySummary,
+  type ListKeysPayload,
   type McpStatusPayload,
   type UsagePayload,
 } from "@/lib/control-plane-api";
+import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
 type TransportMode = "local" | "remote";
 type ClientPresetId = "universal" | "web" | "cli" | "curl";
+
+interface ConnectionsCachedPayload {
+  mcpStatus: McpStatusPayload | null;
+  usage: UsagePayload | null;
+  keys: ApiKeySummary[];
+  activeKeyCount: number | null;
+}
+
+const CONNECTIONS_CACHE_KEY = "control-plane:connections";
+const KEYS_CACHE_KEY = "control-plane:keys";
 
 interface ClientPreset {
   id: ClientPresetId;
@@ -79,7 +91,7 @@ function buildPresets(endpointUrl: string, mode: TransportMode, isId: boolean): 
 
   const curlSnippet =
     mode === "local"
-      ? `# Streamable HTTP JSON-RPC test\ncurl -sS -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -H "Authorization: Bearer YOUR_COINTRAC_API_KEY" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'\n\n# Or local Python stdio:\n# command: /PATH/TO/REPO/apps/intelligence/.venv/bin/python -m app.mcp.stdio_entry`
+      ? `# Streamable HTTP JSON-RPC test\ncurl -sS -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -H "Authorization: Bearer YOUR_COINTRAC_API_KEY" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'\n\n# Or local Python stdio (from apps/intelligence):\n# python -m app.mcp.stdio_entry`
       : `curl -sS -X POST "${endpointUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -H "Authorization: Bearer YOUR_COINTRAC_API_KEY" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`;
 
   return [
@@ -94,7 +106,7 @@ function buildPresets(endpointUrl: string, mode: TransportMode, isId: boolean): 
       id: "web",
       label: "ChatGPT / Gemini",
       subtitle: isId ? "Konektor web / OAuth 2.1 PKCE" : "Web connector / OAuth 2.1 PKCE",
-      auth: "OAuth 2.1 + PKCE atau Bearer token",
+      auth: isId ? "OAuth 2.1 + PKCE atau Bearer token" : "OAuth 2.1 + PKCE or Bearer token",
       snippet: webJson,
     },
     {
@@ -118,24 +130,34 @@ export function ConnectionsConsole() {
   const { locale } = useAppPreferences();
   const isId = locale === "id";
   const { pushToast } = useToast();
+  const cached = useDeskCache<ConnectionsCachedPayload>(CONNECTIONS_CACHE_KEY);
+  const keysCached = useDeskCache<ListKeysPayload>(KEYS_CACHE_KEY);
 
-  const [mcpStatus, setMcpStatus] = useState<McpStatusPayload | null>(null);
-  const [usage, setUsage] = useState<UsagePayload | null>(null);
-  const [keys, setKeys] = useState<ApiKeySummary[]>([]);
-  const [activeKeyCount, setActiveKeyCount] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [liveState, setLiveState] = useState<ConnectionsCachedPayload | null>(null);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [statusError, setStatusError] = useState<{ status: number; message: string } | null>(null);
   const [keysError, setKeysError] = useState<{ status: number; message: string } | null>(null);
 
-  const [mode, setMode] = useState<TransportMode>("remote");
+  const [modeOverride, setModeOverride] = useState<TransportMode | null>(null);
   const [presetId, setPresetId] = useState<ClientPresetId>("universal");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+  const initializedRef = useRef(false);
+
+  const resolved = liveState ?? cached?.value ?? null;
+  const mcpStatus = resolved?.mcpStatus ?? null;
+  const usage = resolved?.usage ?? null;
+  const keys = resolved?.keys ?? keysCached?.value.keys ?? [];
+  const activeKeyCount = resolved?.activeKeyCount ?? keysCached?.value.active_count ?? null;
+  const loading = !initialFetchDone && resolved === null;
+
   const loadAll = useCallback(
     async (isManual: boolean) => {
+      const seq = ++seqRef.current;
       if (isManual) setRefreshing(true);
-      else setLoading(true);
       setStatusError(null);
       setKeysError(null);
 
@@ -144,80 +166,87 @@ export function ConnectionsConsole() {
         fetchApiKeys(),
         fetchUsage(),
       ]);
-      setLoading(false);
+      if (!mountedRef.current || seqRef.current !== seq) return;
+      setInitialFetchDone(true);
       setRefreshing(false);
 
-      if (statusRes.ok) {
-        setMcpStatus(statusRes.data);
-      } else {
-        setMcpStatus(null);
+      const nextStatus = statusRes.ok ? statusRes.data : null;
+      if (!statusRes.ok) {
         setStatusError({ status: statusRes.status, message: statusRes.message });
       }
-      if (keysRes.ok) {
-        setKeys(keysRes.data.keys);
-        setActiveKeyCount(keysRes.data.active_count);
-      } else {
-        setActiveKeyCount(null);
+      const nextKeys = keysRes.ok ? keysRes.data.keys : [];
+      const nextActiveCount = keysRes.ok ? keysRes.data.active_count : null;
+      if (!keysRes.ok) {
         setKeysError({ status: keysRes.status, message: keysRes.message });
+      } else {
+        writeDeskCache(KEYS_CACHE_KEY, keysRes.data);
       }
-      if (usageRes.ok) {
-        setUsage(usageRes.data);
+      const nextUsage = usageRes.ok ? usageRes.data : null;
+
+      const payload: ConnectionsCachedPayload = {
+        mcpStatus: nextStatus,
+        usage: nextUsage,
+        keys: nextKeys,
+        activeKeyCount: nextActiveCount,
+      };
+      setLiveState(payload);
+      if (statusRes.ok || keysRes.ok || usageRes.ok) {
+        writeDeskCache(CONNECTIONS_CACHE_KEY, payload);
       }
 
       if (isManual) {
         if (!statusRes.ok || !keysRes.ok) {
-          pushToast("Connection status refresh completed with errors.", "error");
+          pushToast(
+            isId
+              ? "Pembaruan status koneksi selesai dengan error."
+              : "Connection status refresh completed with errors.",
+            "error",
+          );
         } else {
-          pushToast("MCP connection status refreshed.", "info");
+          pushToast(
+            isId ? "Status koneksi MCP diperbarui." : "MCP connection status refreshed.",
+            "info",
+          );
         }
       }
     },
-    [pushToast],
+    [isId, pushToast],
   );
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      const [statusRes, keysRes, usageRes] = await Promise.all([
-        fetchMcpStatus(),
-        fetchApiKeys(),
-        fetchUsage(),
-      ]);
-      if (!active) return;
-      setLoading(false);
-      if (statusRes.ok) {
-        setMcpStatus(statusRes.data);
-      } else {
-        setStatusError({ status: statusRes.status, message: statusRes.message });
-      }
-      if (keysRes.ok) {
-        setKeys(keysRes.data.keys);
-        setActiveKeyCount(keysRes.data.active_count);
-      } else {
-        setKeysError({ status: keysRes.status, message: keysRes.message });
-      }
-      if (usageRes.ok) {
-        setUsage(usageRes.data);
-      }
-    })();
+    mountedRef.current = true;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void Promise.resolve().then(() => void loadAll(false));
+    }
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [loadAll]);
 
   async function copyText(id: string, value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);
       setCopiedKey(id);
-      pushToast(`Copied ${label}.`, "success");
-      window.setTimeout(() => setCopiedKey((prev) => (prev === id ? null : prev)), 2000);
+      pushToast(isId ? `${label} disalin.` : `Copied ${label}.`, "success");
+      window.setTimeout(() => {
+        if (mountedRef.current) {
+          setCopiedKey((prev) => (prev === id ? null : prev));
+        }
+      }, 2000);
     } catch {
       setCopiedKey(null);
-      pushToast("Clipboard access unavailable. Copy the text manually.", "error");
+      pushToast(
+        isId
+          ? "Akses clipboard diblokir. Salin teks secara manual."
+          : "Clipboard access unavailable. Copy the text manually.",
+        "error",
+      );
     }
   }
 
   const remoteDeployed = Boolean(mcpStatus?.remote_deployed && mcpStatus.remote_url);
+  const mode: TransportMode = modeOverride ?? (remoteDeployed ? "remote" : "local");
   const endpointUrl =
     mode === "remote"
       ? remoteDeployed && mcpStatus?.remote_url
@@ -226,10 +255,10 @@ export function ConnectionsConsole() {
       : LOCAL_DEV_ENDPOINT;
   const presets = buildPresets(endpointUrl, mode, isId);
   const selectedPreset = presets.find((p) => p.id === presetId) ?? presets[0];
-  const activeKeys = keys.filter((k) => k.is_active);
+  const activeKeys = keys.filter((k) => k.is_active && k.revoked_at === null);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title={isId ? "Koneksi MCP" : "MCP Connections"}
         description={
@@ -258,14 +287,14 @@ export function ConnectionsConsole() {
         />
       ) : null}
 
-      {/* Compact 3-column Readiness Summary */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
+      {/* Compact Readiness Summary */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3">
+        <Card className="flex flex-col justify-between gap-2 p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-muted-foreground">MCP Server</span>
             {loading ? (
               <StatusIndicator state="LOADING" />
-            ) : statusError ? (
+            ) : statusError && !mcpStatus ? (
               <StatusIndicator state="ERROR" />
             ) : (
               <StatusIndicator state="CONNECTED" label="READY" />
@@ -284,8 +313,8 @@ export function ConnectionsConsole() {
           )}
         </Card>
 
-        <Card className="p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="flex flex-col justify-between gap-2 p-3.5 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-muted-foreground">Hosted HTTPS</span>
             {loading ? (
               <StatusIndicator state="LOADING" />
@@ -301,7 +330,7 @@ export function ConnectionsConsole() {
             <Skeleton className="h-5 w-full" />
           ) : (
             <div className="space-y-1">
-              <p className="truncate font-mono text-xs text-muted-foreground">
+              <p className="truncate font-mono text-[11px] text-muted-foreground sm:text-xs">
                 {remoteDeployed && mcpStatus?.remote_url
                   ? mcpStatus.remote_url
                   : isId
@@ -313,25 +342,26 @@ export function ConnectionsConsole() {
                   href="/app/usage"
                   className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-link hover:underline"
                 >
-                  <span>
-                    {usage.tool_quota.calls_by_surface.mcp ?? 0} {isId ? "panggilan MCP tercatat (OAuth & Key)" : "MCP calls tracked (OAuth & Key)"}
+                  <span className="truncate">
+                    {usage.tool_quota.calls_by_surface.mcp ?? 0}{" "}
+                    {isId ? "panggilan MCP tercatat" : "MCP calls tracked"}
                   </span>
-                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  <ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                 </Link>
               ) : null}
             </div>
           )}
         </Card>
 
-        <Card className="p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="col-span-2 flex flex-col justify-between gap-2 p-3.5 sm:p-4 lg:col-span-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
               <KeyRound className="h-3.5 w-3.5 text-link" aria-hidden="true" />
               {isId ? "Kunci API" : "API Keys"}
             </span>
             {loading ? (
               <StatusIndicator state="LOADING" />
-            ) : keysError ? (
+            ) : keysError && activeKeyCount === null ? (
               <StatusIndicator state="ERROR" />
             ) : (activeKeyCount ?? 0) > 0 ? (
               <StatusIndicator state="CONFIGURED" />
@@ -342,9 +372,18 @@ export function ConnectionsConsole() {
           {loading ? (
             <Skeleton className="h-5 w-full" />
           ) : activeKeys.length > 0 ? (
-            <p className="truncate font-mono text-xs text-foreground">
-              {activeKeyCount} {isId ? "aktif" : "active"} · {activeKeys[0].key_prefix}…
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate font-mono text-xs text-foreground">
+                {activeKeyCount} {isId ? "aktif" : "active"} · {activeKeys[0].label} (
+                {activeKeys[0].key_prefix}…)
+              </p>
+              <Link
+                href="/app/keys"
+                className="shrink-0 font-mono text-[11px] font-semibold text-link hover:underline"
+              >
+                {isId ? "Kelola" : "Manage"}
+              </Link>
+            </div>
           ) : (
             <Link
               href="/app/keys"
@@ -358,7 +397,7 @@ export function ConnectionsConsole() {
       </div>
 
       {/* Unified Quick Setup Card */}
-      <Card className="p-5 space-y-5">
+      <Card className="space-y-4 p-4 sm:space-y-5 sm:p-5">
         <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -381,12 +420,13 @@ export function ConnectionsConsole() {
           <div
             role="group"
             aria-label={isId ? "Mode endpoint MCP" : "MCP endpoint mode"}
-            className="inline-flex shrink-0 rounded-[10px] border border-border bg-card-elevated p-1"
+            className="grid w-full grid-cols-2 rounded-[10px] border border-border bg-card-elevated p-1 sm:inline-flex sm:w-auto sm:shrink-0"
           >
             <button
               type="button"
-              onClick={() => setMode("local")}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors ${
+              aria-pressed={mode === "local"}
+              onClick={() => setModeOverride("local")}
+              className={`inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-8 ${
                 mode === "local"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -397,8 +437,9 @@ export function ConnectionsConsole() {
             </button>
             <button
               type="button"
-              onClick={() => setMode("remote")}
-              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors ${
+              aria-pressed={mode === "remote"}
+              onClick={() => setModeOverride("remote")}
+              className={`inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-[7px] px-3 py-1.5 text-xs font-semibold transition-colors sm:min-h-8 ${
                 mode === "remote"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground"
@@ -418,7 +459,7 @@ export function ConnectionsConsole() {
           <Button
             variant="secondary"
             size="sm"
-            className="shrink-0"
+            className="w-full shrink-0 sm:w-auto"
             onClick={() => void copyText("endpoint-url", endpointUrl, "MCP endpoint URL")}
           >
             {copiedKey === "endpoint-url" ? (
@@ -450,7 +491,7 @@ export function ConnectionsConsole() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setPresetId(item.id)}
-                className={`cursor-pointer rounded-[10px] border px-3 py-2.5 text-left transition-colors ${
+                className={`min-h-11 cursor-pointer rounded-[10px] border px-3 py-2 text-left transition-colors ${
                   selected
                     ? "border-primary/50 bg-primary/10 text-foreground"
                     : "border-border bg-card text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -474,6 +515,7 @@ export function ConnectionsConsole() {
             <Button
               variant="secondary"
               size="sm"
+              className="w-full sm:w-auto"
               onClick={() =>
                 void copyText(selectedPreset.id, selectedPreset.snippet, `${selectedPreset.label} snippet`)
               }
@@ -491,7 +533,7 @@ export function ConnectionsConsole() {
               )}
             </Button>
           </div>
-          <pre className="overflow-x-auto rounded-[10px] border border-border bg-code-bg p-4 font-mono text-xs leading-relaxed text-foreground">
+          <pre className="max-w-full overflow-x-auto rounded-[10px] border border-border bg-code-bg p-3.5 font-mono text-xs leading-relaxed text-foreground sm:p-4">
             <code>{selectedPreset.snippet}</code>
           </pre>
         </div>

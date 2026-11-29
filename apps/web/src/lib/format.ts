@@ -130,6 +130,26 @@ export function formatInteger(value: number | null | undefined): string {
   }).format(value);
 }
 
+export function formatGroupedInteger(
+  value: number | null | undefined,
+  locale: "en" | "id" = "en",
+): string {
+  if (!isFiniteNumber(value)) return MISSING;
+  return new Intl.NumberFormat(locale === "id" ? "id-ID" : "en-US", {
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
+export function parseGroupedDigits(raw: string): string {
+  return raw.replace(/\D/g, "");
+}
+
+export function formatGroupedDigits(raw: string, locale: "en" | "id" = "en"): string {
+  const digits = parseGroupedDigits(raw);
+  if (!digits) return "";
+  return formatGroupedInteger(Number(digits), locale);
+}
+
 export function formatRatio(
   value: number | null | undefined,
   decimals = 4,

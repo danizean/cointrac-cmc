@@ -8,7 +8,7 @@ Daily return volatility annualization uses sqrt(365) for crypto markets.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from statistics import median
@@ -41,6 +41,14 @@ ClassificationBand = Literal[
     "INSUFFICIENT_DATA",
 ]
 ConfidenceLevel = Literal["HIGH", "MEDIUM", "LOW", "INSUFFICIENT"]
+DecisionBand = Literal[
+    "QUALIFIED_CANDIDATE",
+    "LIQUIDITY_RESTRICTED",
+    "HIGH_RISK_CANDIDATE",
+    "DEVELOPING_CANDIDATE",
+    "LOW_MOMENTUM",
+    "INSUFFICIENT_DATA",
+]
 
 EXCLUDED_ASSET_TAGS: frozenset[str] = frozenset(
     {"wrapped-tokens", "leveraged-tokens", "synthetic-assets"}
@@ -217,6 +225,105 @@ class ScoredCandidate:
     rejection_reasons: tuple[RejectionReason, ...]
     badges: tuple[str, ...]
     observations: tuple[EvidenceObservation, ...]
+    momentum_score: float | None = None
+    tradeability_score: float | None = None
+    risk_score: float | None = None
+    decision_band: DecisionBand | None = None
+
+
+_MOMENTUM_SUBKEYS: tuple[str, ...] = (
+    "relative_strength",
+    "momentum_acceleration",
+    "mtf_momentum",
+    "early_structure",
+    "trend_structure",
+)
+_TRADEABILITY_SUBKEYS: tuple[str, ...] = (
+    "market_quality",
+    "volume_activity",
+    "volume_confirmation",
+)
+
+
+def _component_subscore(
+    components: Mapping[str, object] | dict[str, ComponentEval],
+    keys: tuple[str, ...],
+) -> float | None:
+    weighted_sum = 0.0
+    weight_total = 0.0
+    for key in keys:
+        entry = components.get(key)
+        if entry is None:
+            continue
+        if isinstance(entry, ComponentEval):
+            score_val = entry.score
+            base_w = entry.base_weight
+            quality = entry.quality_status
+        elif isinstance(entry, Mapping):
+            raw_s = entry.get("score")
+            raw_w = entry.get("base_weight")
+            score_val = float(raw_s) if isinstance(raw_s, (int, float)) else None
+            base_w = float(raw_w) if isinstance(raw_w, (int, float)) else 1.0
+            quality = str(entry.get("quality_status") or "VALID")
+        else:
+            continue
+        if (
+            score_val is not None
+            and math.isfinite(score_val)
+            and base_w > 0.0
+            and quality not in {"UNKNOWN", "INVALID"}
+        ):
+            weighted_sum += float(score_val) * base_w
+            weight_total += base_w
+    if weight_total <= 0.0:
+        return None
+    return round(max(0.0, min(100.0, weighted_sum / weight_total)), 2)
+
+
+def derive_dimension_scores(
+    components: Mapping[str, object] | dict[str, ComponentEval],
+    *,
+    penalties: Sequence[object] = (),
+    eligibility_status: str = "WATCH",
+    valid_weight_coverage: float = 1.0,
+) -> tuple[float | None, float | None, float | None, DecisionBand]:
+    """Derive separate momentum, tradeability, risk (0=safe,100=risky), and decision_band."""
+    momentum_score = _component_subscore(components, _MOMENTUM_SUBKEYS)
+    tradeability_score = _component_subscore(components, _TRADEABILITY_SUBKEYS)
+    risk_quality = _component_subscore(components, ("risk_quality",))
+    penalty_points = 0.0
+    for item in penalties:
+        if isinstance(item, PenaltyItem):
+            penalty_points += float(item.points)
+        elif isinstance(item, Mapping):
+            pts = item.get("points")
+            if isinstance(pts, (int, float)) and math.isfinite(pts):
+                penalty_points += float(pts)
+    risk_score: float | None = (
+        round(max(0.0, min(100.0, (100.0 - risk_quality) + penalty_points)), 2)
+        if risk_quality is not None
+        else None
+    )
+
+    if (
+        eligibility_status == "INSUFFICIENT_DATA"
+        or valid_weight_coverage < MIN_VALID_WEIGHT_COVERAGE
+        or momentum_score is None
+        or tradeability_score is None
+    ):
+        band: DecisionBand = "INSUFFICIENT_DATA"
+    elif eligibility_status == "REJECTED" or tradeability_score < 50.0:
+        band = "LIQUIDITY_RESTRICTED"
+    elif risk_score is not None and risk_score >= 60.0:
+        band = "HIGH_RISK_CANDIDATE"
+    elif momentum_score >= 65.0 and tradeability_score >= 55.0:
+        band = "QUALIFIED_CANDIDATE"
+    elif momentum_score >= 45.0 and tradeability_score >= 55.0:
+        band = "DEVELOPING_CANDIDATE"
+    else:
+        band = "LOW_MOMENTUM"
+
+    return momentum_score, tradeability_score, risk_score, band
 
 
 def geometric_rs(
@@ -1182,6 +1289,13 @@ def score_candidate(
     else:
         eligibility = "ELIGIBLE"
 
+    dim_momentum, dim_tradeability, dim_risk, decision_band = derive_dimension_scores(
+        evaluated,
+        penalties=scaled_penalties,
+        eligibility_status=eligibility,
+        valid_weight_coverage=round(coverage, 4),
+    )
+
     return ScoredCandidate(
         canonical_provider_id=asset.canonical_provider_id,
         symbol=asset.symbol,
@@ -1204,6 +1318,10 @@ def score_candidate(
         rejection_reasons=tuple(rejections),
         badges=tuple(badges),
         observations=tuple(observations),
+        momentum_score=dim_momentum,
+        tradeability_score=dim_tradeability,
+        risk_score=dim_risk,
+        decision_band=decision_band,
     )
 
 

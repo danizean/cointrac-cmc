@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { DeskSkeleton } from "@/components/ui/primitives";
 import { ConnectionsConsole } from "@/components/workspace/connections-console";
 
 export const metadata: Metadata = {
@@ -7,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function AppConnectionsPage() {
-  return <ConnectionsConsole />;
+  return (
+    <Suspense fallback={<DeskSkeleton />}>
+      <ConnectionsConsole />
+    </Suspense>
+  );
 }

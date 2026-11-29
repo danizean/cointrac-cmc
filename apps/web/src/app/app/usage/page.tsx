@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import { DeskSkeleton } from "@/components/ui/primitives";
 import { UsageConsole } from "@/components/workspace/usage-console";
 
 export const metadata: Metadata = {
@@ -8,5 +10,9 @@ export const metadata: Metadata = {
 };
 
 export default function AppUsagePage() {
-  return <UsageConsole />;
+  return (
+    <Suspense fallback={<DeskSkeleton />}>
+      <UsageConsole />
+    </Suspense>
+  );
 }

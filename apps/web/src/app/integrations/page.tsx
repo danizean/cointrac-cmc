@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { IntegrationsView } from "@/components/marketing/integrations-view";
-import { PROMPT_CATALOG, RESOURCE_CATALOG } from "@/lib/catalog";
+import { PROMPT_CATALOG, RESOURCE_CATALOG, allMcpTools } from "@/lib/catalog";
 import { siteUrl } from "@/lib/site-url";
 
 const site = siteUrl();
@@ -44,6 +44,7 @@ export const metadata: Metadata = {
 
 export default function IntegrationsPage() {
   const origin = site.origin;
+  const mcpTools = allMcpTools();
   const structuredData = {
     "@context": "https://schema.org",
     "@graph": [
@@ -65,18 +66,24 @@ export default function IntegrationsPage() {
       },
       {
         "@type": "ItemList",
-        name: "CoinTrac MCP Resources and Prompts",
-        numberOfItems: RESOURCE_CATALOG.length + PROMPT_CATALOG.length,
+        name: "CoinTrac MCP Tools, Resources, and Prompts",
+        numberOfItems: mcpTools.length + RESOURCE_CATALOG.length + PROMPT_CATALOG.length,
         itemListElement: [
-          ...RESOURCE_CATALOG.map((res, idx) => ({
+          ...mcpTools.map((tool, idx) => ({
             "@type": "ListItem",
             position: idx + 1,
+            name: tool.name,
+            description: tool.summary,
+          })),
+          ...RESOURCE_CATALOG.map((res, idx) => ({
+            "@type": "ListItem",
+            position: mcpTools.length + idx + 1,
             name: res.uri,
             description: res.description,
           })),
           ...PROMPT_CATALOG.map((prompt, idx) => ({
             "@type": "ListItem",
-            position: RESOURCE_CATALOG.length + idx + 1,
+            position: mcpTools.length + RESOURCE_CATALOG.length + idx + 1,
             name: prompt.name,
             description: prompt.description,
           })),

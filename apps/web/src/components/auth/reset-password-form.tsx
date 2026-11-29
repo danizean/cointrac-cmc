@@ -499,7 +499,7 @@ export function ResetPasswordForm({
                 setError(null);
                 setEmail(event.target.value);
               }}
-              placeholder="name@company.com"
+              placeholder="name@gmail.com"
               className="min-h-11 w-full rounded-[10px] border border-border bg-input-bg px-3.5 py-2.5 text-sm text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none"
             />
           </div>

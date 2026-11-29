@@ -38,6 +38,7 @@ from app.quant.hidden_gems import (
     build_benchmark_distribution,
     build_deterministic_explanation,
     compute_historical_indicators,
+    derive_dimension_scores,
     derive_return_4h,
     evaluate_hard_gates,
     geometric_rs,
@@ -3070,6 +3071,21 @@ class HiddenGemService:
 
     @staticmethod
     def _candidate_summary_fields(row: dict[str, object]) -> dict[str, object]:
+        comp_raw = row.get("component_scores")
+        pen_raw = row.get("penalties")
+        eligibility = str(row.get("eligibility_status") or "WATCH")
+        coverage = float(as_float(row.get("valid_weight_coverage")) or 0.0)
+        dim_momentum: float | None = None
+        dim_tradeability: float | None = None
+        dim_risk: float | None = None
+        decision_band: str | None = None
+        if isinstance(comp_raw, dict) and comp_raw:
+            dim_momentum, dim_tradeability, dim_risk, decision_band = derive_dimension_scores(
+                comp_raw,
+                penalties=pen_raw if isinstance(pen_raw, list) else (),
+                eligibility_status=eligibility,
+                valid_weight_coverage=coverage,
+            )
         return {
             "id": str(row["id"]),
             "scan_run_id": str(row["scan_run_id"]),
@@ -3089,7 +3105,11 @@ class HiddenGemService:
             "rs_btc_7d_arithmetic_pp": as_float(row.get("rs_btc_7d_arithmetic_pp")),
             "raw_score": as_float(row.get("raw_score")),
             "adjusted_score": as_float(row.get("adjusted_score")),
-            "valid_weight_coverage": float(as_float(row.get("valid_weight_coverage")) or 0.0),
+            "momentum_score": dim_momentum,
+            "tradeability_score": dim_tradeability,
+            "risk_score": dim_risk,
+            "decision_band": decision_band,
+            "valid_weight_coverage": coverage,
             "confidence_level": str(row.get("confidence_level") or "LOW"),
             "data_confidence": float(as_float(row.get("data_confidence")) or 0.0),
             "signal_confidence": float(as_float(row.get("signal_confidence")) or 0.0),

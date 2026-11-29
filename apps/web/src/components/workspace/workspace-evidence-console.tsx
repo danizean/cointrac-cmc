@@ -29,10 +29,13 @@ import {
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { fetchEvidenceDetail, fetchEvidenceList } from "@/lib/api";
+import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import { formatUtc } from "@/lib/format";
 import type { EvidenceRecord } from "@/lib/types";
 
 type DateRangeFilter = "all" | "24h" | "7d" | "30d";
+
+const EVIDENCE_LIST_CACHE_KEY = "control-plane:evidence-list";
 
 const MODE_OPTIONS = [
   { value: "ALL", label: "All modes" },
@@ -55,9 +58,10 @@ export function WorkspaceEvidenceConsole() {
   const { pushToast } = useToast();
   const searchParams = useSearchParams();
   const initialQueryId = (searchParams.get("id") ?? "").trim();
+  const cachedRecords = useDeskCache<EvidenceRecord[]>(EVIDENCE_LIST_CACHE_KEY);
 
-  const [records, setRecords] = useState<EvidenceRecord[]>([]);
-  const [loadingList, setLoadingList] = useState(true);
+  const [liveRecords, setLiveRecords] = useState<EvidenceRecord[] | null>(null);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [listError, setListError] = useState<{ status: number; message: string } | null>(null);
 
@@ -72,25 +76,43 @@ export function WorkspaceEvidenceConsole() {
   const [loadingDetail, setLoadingDetail] = useState(Boolean(initialQueryId));
   const [detailError, setDetailError] = useState<{ status: number; message: string } | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
-  const [referenceNowMs, setReferenceNowMs] = useState<number | null>(null);
+  const [referenceNowMs, setReferenceNowMs] = useState<number | null>(
+    () => cachedRecords?.cachedAt ?? null,
+  );
 
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const mountedRef = useRef(true);
+  const listSeqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+  const initializedRef = useRef(false);
+  const detailCacheRef = useRef<Map<string, EvidenceRecord>>(new Map());
+
+  const records = useMemo(
+    () => liveRecords ?? cachedRecords?.value ?? [],
+    [cachedRecords, liveRecords],
+  );
+  const loadingList = !initialFetchDone && liveRecords === null && cachedRecords === null;
 
   const loadList = useCallback(
     async (isManual: boolean) => {
+      const seq = ++listSeqRef.current;
       if (isManual) setRefreshing(true);
-      else setLoadingList(true);
       setListError(null);
 
       const res = await fetchEvidenceList();
-      setLoadingList(false);
+      if (!mountedRef.current || listSeqRef.current !== seq) return;
+      setInitialFetchDone(true);
       setRefreshing(false);
       setReferenceNowMs(Date.now());
       if (res.ok) {
-        setRecords(res.data.records);
+        setLiveRecords(res.data.records);
+        writeDeskCache(EVIDENCE_LIST_CACHE_KEY, res.data.records);
         if (isManual) {
-          pushToast("Evidence records refreshed.", "info");
+          pushToast(
+            isId ? "Catatan bukti diperbarui." : "Evidence records refreshed.",
+            "info",
+          );
         }
       } else {
         setListError({ status: res.status, message: res.message });
@@ -99,32 +121,35 @@ export function WorkspaceEvidenceConsole() {
         }
       }
     },
-    [pushToast],
+    [isId, pushToast],
   );
 
   const openDetail = useCallback(async (recordOrId: EvidenceRecord | string) => {
+    const id = typeof recordOrId === "string" ? recordOrId : recordOrId.evidence_id;
+    const seq = ++detailSeqRef.current;
     setDrawerOpen(true);
     setDetailError(null);
     setCopiedJson(false);
 
-    if (typeof recordOrId !== "string") {
-      setSelected(recordOrId);
-      setLoadingDetail(true);
-      const res = await fetchEvidenceDetail(recordOrId.evidence_id);
+    const cachedDetail = detailCacheRef.current.get(id);
+    if (cachedDetail) {
+      setSelected(cachedDetail);
       setLoadingDetail(false);
-      if (res.ok) {
-        setSelected(res.data);
-      } else {
-        setDetailError({ status: res.status, message: res.message });
-      }
       return;
     }
 
-    setSelected(null);
+    if (typeof recordOrId !== "string") {
+      setSelected(recordOrId);
+    } else {
+      setSelected(null);
+    }
     setLoadingDetail(true);
-    const res = await fetchEvidenceDetail(recordOrId);
+
+    const res = await fetchEvidenceDetail(id);
+    if (!mountedRef.current || detailSeqRef.current !== seq) return;
     setLoadingDetail(false);
     if (res.ok) {
+      detailCacheRef.current.set(id, res.data);
       setSelected(res.data);
     } else {
       setDetailError({ status: res.status, message: res.message });
@@ -132,40 +157,20 @@ export function WorkspaceEvidenceConsole() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      const res = await fetchEvidenceList();
-      if (!active) return;
-      setLoadingList(false);
-      setReferenceNowMs(Date.now());
-      if (res.ok) {
-        setRecords(res.data.records);
-      } else {
-        setListError({ status: res.status, message: res.message });
-      }
-    })();
+    mountedRef.current = true;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void Promise.resolve().then(() => void loadList(false));
+    }
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [loadList]);
 
   useEffect(() => {
     if (!initialQueryId) return;
-    let active = true;
-    void (async () => {
-      const res = await fetchEvidenceDetail(initialQueryId);
-      if (!active) return;
-      setLoadingDetail(false);
-      if (res.ok) {
-        setSelected(res.data);
-      } else {
-        setDetailError({ status: res.status, message: res.message });
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [initialQueryId]);
+    void Promise.resolve().then(() => void openDetail(initialQueryId));
+  }, [initialQueryId, openDetail]);
 
   // Accessible focus management, Tab trap, Escape close, and focus restoration for detail drawer
   useEffect(() => {
@@ -220,11 +225,19 @@ export function WorkspaceEvidenceConsole() {
     try {
       await navigator.clipboard.writeText(JSON.stringify(selected, null, 2));
       setCopiedJson(true);
-      pushToast("Evidence JSON copied to clipboard.", "success");
-      window.setTimeout(() => setCopiedJson(false), 2000);
+      pushToast(
+        isId ? "JSON bukti disalin ke clipboard." : "Evidence JSON copied to clipboard.",
+        "success",
+      );
+      window.setTimeout(() => {
+        if (mountedRef.current) setCopiedJson(false);
+      }, 2000);
     } catch {
       setCopiedJson(false);
-      pushToast("Clipboard access unavailable.", "error");
+      pushToast(
+        isId ? "Akses clipboard diblokir browser." : "Clipboard access unavailable.",
+        "error",
+      );
     }
   }
 
@@ -291,13 +304,14 @@ export function WorkspaceEvidenceConsole() {
       />
 
       {/* Filter & Direct ID Lookup Bar */}
-      <Card className="ct-surface-featured space-y-4 p-5">
-        <div className="grid gap-4 lg:grid-cols-12">
+      <Card className="ct-surface-featured space-y-4 p-4 sm:p-5">
+        <div className="grid gap-3.5 sm:gap-4 lg:grid-cols-12">
           <div className="lg:col-span-4">
             <Input
               id="ws-evidence-search"
               type="search"
               label={isId ? "Cari catatan bukti" : "Filter retrieved records"}
+              className="text-base sm:text-sm"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="ev_..., analyze_asset, 1, /v1/..."
@@ -308,6 +322,7 @@ export function WorkspaceEvidenceConsole() {
             <Select
               id="ws-evidence-tool"
               label={isId ? "Alat" : "Tool"}
+              className="text-base sm:text-sm"
               value={toolFilter}
               onChange={(e) => setToolFilter(e.target.value)}
             >
@@ -326,6 +341,7 @@ export function WorkspaceEvidenceConsole() {
                 id="ws-evidence-lookup"
                 type="text"
                 label={isId ? "Cari ID bukti langsung" : "Direct evidence ID lookup"}
+                className="text-base sm:text-sm"
                 value={lookupId}
                 onChange={(e) => setLookupId(e.target.value)}
                 placeholder="ev_a1b2c3d4e5"
@@ -338,12 +354,12 @@ export function WorkspaceEvidenceConsole() {
           </form>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-3.5 sm:gap-3">
+          <div className="flex max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <div
               role="group"
               aria-label="Filter by data mode"
-              className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-background p-1"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-background p-1"
             >
               {MODE_OPTIONS.map((opt) => (
                 <button
@@ -351,7 +367,7 @@ export function WorkspaceEvidenceConsole() {
                   type="button"
                   aria-pressed={modeFilter === opt.value}
                   onClick={() => setModeFilter(opt.value)}
-                  className={`min-h-7 cursor-pointer rounded-full px-3 font-mono text-[11px] font-semibold transition-colors ${
+                  className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 font-mono text-[11px] font-semibold transition-colors ${
                     modeFilter === opt.value
                       ? "bg-primary text-white shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -365,7 +381,7 @@ export function WorkspaceEvidenceConsole() {
             <div
               role="group"
               aria-label="Filter by date range"
-              className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-background p-1"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-border bg-background p-1"
             >
               {DATE_OPTIONS.map((opt) => (
                 <button
@@ -373,7 +389,7 @@ export function WorkspaceEvidenceConsole() {
                   type="button"
                   aria-pressed={dateFilter === opt.value}
                   onClick={() => setDateFilter(opt.value)}
-                  className={`min-h-7 cursor-pointer rounded-full px-3 font-mono text-[11px] font-semibold transition-colors ${
+                  className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 font-mono text-[11px] font-semibold transition-colors ${
                     dateFilter === opt.value
                       ? "bg-primary text-white shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -468,13 +484,15 @@ export function WorkspaceEvidenceConsole() {
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-subtle-foreground">
-                    <th className="px-4 py-3">{isId ? "ID Bukti" : "Evidence ID"}</th>
-                    <th className="px-4 py-3">{isId ? "Alat" : "Tool"}</th>
-                    <th className="px-4 py-3">{isId ? "Aset (CMC ID)" : "Assets (CMC ID)"}</th>
-                    <th className="px-4 py-3">{isId ? "Mode data" : "Data mode"}</th>
-                    <th className="px-4 py-3">{isId ? "Kesegaran" : "Freshness"}</th>
-                    <th className="px-4 py-3 text-right">{isId ? "Kredit CMC" : "CMC credits"}</th>
-                    <th className="px-4 py-3 text-right">{isId ? "Diambil (UTC)" : "Collected (UTC)"}</th>
+                    <th className="sticky left-0 z-10 bg-card px-4 py-3 whitespace-nowrap">
+                      {isId ? "ID Bukti" : "Evidence ID"}
+                    </th>
+                    <th className="px-4 py-3 whitespace-nowrap">{isId ? "Alat" : "Tool"}</th>
+                    <th className="px-4 py-3 whitespace-nowrap">{isId ? "Aset (CMC ID)" : "Assets (CMC ID)"}</th>
+                    <th className="px-4 py-3 whitespace-nowrap">{isId ? "Mode data" : "Data mode"}</th>
+                    <th className="px-4 py-3 whitespace-nowrap">{isId ? "Kesegaran" : "Freshness"}</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">{isId ? "Kredit CMC" : "CMC credits"}</th>
+                    <th className="px-4 py-3 text-right whitespace-nowrap">{isId ? "Diambil (UTC)" : "Collected (UTC)"}</th>
                     <th className="w-8 px-2 py-3">
                       <span className="sr-only">Inspect</span>
                     </th>
@@ -499,19 +517,27 @@ export function WorkspaceEvidenceConsole() {
                           isSelected ? "bg-primary/10" : "hover:bg-muted/50"
                         }`}
                       >
-                        <td className="px-4 py-3 font-semibold text-link">{row.evidence_id}</td>
-                        <td className="px-4 py-3 text-foreground">{row.tool_name}</td>
+                        <td
+                          className={`sticky left-0 z-10 px-4 py-3 font-semibold whitespace-nowrap text-link ${
+                            isSelected ? "bg-card-elevated" : "bg-card"
+                          }`}
+                        >
+                          {row.evidence_id}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-foreground">{row.tool_name}</td>
                         <td className="max-w-[160px] truncate px-4 py-3 text-muted-foreground">
                           {ids.length > 0 ? ids.join(", ") : "—"}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 whitespace-nowrap">
                           <DataModeBadge mode={row.data_mode} />
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3 whitespace-nowrap">
                           <FreshnessBadge freshness={row.freshness} />
                         </td>
-                        <td className="px-4 py-3 text-right text-foreground">{row.credit_cost}</td>
-                        <td className="px-4 py-3 text-right text-muted-foreground">
+                        <td className="px-4 py-3 text-right whitespace-nowrap text-foreground">
+                          {row.credit_cost}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap text-muted-foreground">
                           {formatUtc(row.created_at)}
                         </td>
                         <td className="px-2 py-3 text-right text-subtle-foreground">
@@ -526,30 +552,42 @@ export function WorkspaceEvidenceConsole() {
           </Card>
 
           {/* Mobile Card List */}
-          <div className="space-y-3 md:hidden">
-            {filteredRecords.map((row) => (
-              <button
-                key={row.evidence_id}
-                type="button"
-                onClick={() => void openDetail(row)}
-                className="flex w-full cursor-pointer flex-col gap-2.5 rounded-[14px] border border-border bg-card p-4 text-left transition-colors hover:border-border-strong hover:bg-card-elevated"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-link">
-                    {row.evidence_id}
-                  </span>
-                  <span className="font-mono text-xs text-foreground">{row.tool_name}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <DataModeBadge mode={row.data_mode} />
-                  <FreshnessBadge freshness={row.freshness} />
-                </div>
-                <p className="font-mono text-[11px] text-subtle-foreground">
-                  {formatUtc(row.created_at)} · {row.credit_cost} CMC credit
-                  {row.credit_cost === 1 ? "" : "s"}
-                </p>
-              </button>
-            ))}
+          <div className="space-y-2.5 md:hidden">
+            {filteredRecords.map((row) => {
+              const ids = row.asset_cmc_ids ?? [];
+              return (
+                <button
+                  key={row.evidence_id}
+                  type="button"
+                  onClick={() => void openDetail(row)}
+                  className="flex w-full cursor-pointer flex-col gap-2 rounded-[14px] border border-border bg-card p-3.5 text-left transition-colors hover:border-border-strong hover:bg-card-elevated"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-xs font-semibold text-link">
+                      {row.evidence_id}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-subtle-foreground" aria-hidden="true" />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono text-xs text-foreground">{row.tool_name}</span>
+                    {ids.length > 0 ? (
+                      <span className="font-mono text-[10.5px] text-muted-foreground">
+                        · ID {ids.slice(0, 3).join(", ")}
+                        {ids.length > 3 ? ` +${ids.length - 3}` : ""}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DataModeBadge mode={row.data_mode} />
+                    <FreshnessBadge freshness={row.freshness} />
+                  </div>
+                  <p className="font-mono text-[11px] text-subtle-foreground">
+                    {formatUtc(row.created_at)} · {row.credit_cost}{" "}
+                    {isId ? "kredit CMC" : `CMC credit${row.credit_cost === 1 ? "" : "s"}`}
+                  </p>
+                </button>
+              );
+            })}
           </div>
         </>
       ) : null}
@@ -579,7 +617,7 @@ export function WorkspaceEvidenceConsole() {
                   </h2>
                   {selected ? (
                     <>
-                      <CopyButton text={selected.evidence_id} label="Copy ID" />
+                      <CopyButton text={selected.evidence_id} label={isId ? "Salin ID" : "Copy ID"} />
                       <Button
                         variant="secondary"
                         size="sm"
@@ -588,12 +626,12 @@ export function WorkspaceEvidenceConsole() {
                         {copiedJson ? (
                           <>
                             <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
-                            <span>JSON copied</span>
+                            <span>{isId ? "JSON disalin" : "JSON copied"}</span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Copy JSON</span>
+                            <span>{isId ? "Salin JSON" : "Copy JSON"}</span>
                           </>
                         )}
                       </Button>
@@ -605,8 +643,8 @@ export function WorkspaceEvidenceConsole() {
                 ref={closeButtonRef}
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                aria-label="Close evidence drawer"
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label={isId ? "Tutup panel bukti" : "Close evidence drawer"}
+                className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[8px] border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9 sm:w-9"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>

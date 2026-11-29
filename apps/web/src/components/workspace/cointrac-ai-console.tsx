@@ -26,6 +26,7 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
+import { COMPACT_DISCLAIMER, DISCLAIMER_UI_LABELS } from "@/lib/disclaimers";
 import {
   useCallback,
   useEffect,
@@ -35,6 +36,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
+import { TradingDisclaimer } from "@/components/trading-disclaimer";
 import {
   deriveThreadTitle,
   EMPTY_AI_THREAD_STATE,
@@ -283,7 +285,7 @@ export function CoinTracAIConsole({
   }, [input]);
 
   useEffect(() => {
-    if (!quotaMenuOpen && !lensMenuOpen) return;
+    if (!quotaMenuOpen && !lensMenuOpen && !mobileRailOpen) return;
     const onOutsideClick = (e: MouseEvent) => {
       if (quotaMenuOpen && quotaMenuRef.current && !quotaMenuRef.current.contains(e.target as Node)) {
         setQuotaMenuOpen(false);
@@ -292,9 +294,20 @@ export function CoinTracAIConsole({
         setLensMenuOpen(false);
       }
     };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setQuotaMenuOpen(false);
+        setLensMenuOpen(false);
+        setMobileRailOpen(false);
+      }
+    };
     window.addEventListener("mousedown", onOutsideClick);
-    return () => window.removeEventListener("mousedown", onOutsideClick);
-  }, [quotaMenuOpen, lensMenuOpen]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onOutsideClick);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [quotaMenuOpen, lensMenuOpen, mobileRailOpen]);
 
   const activeLens = useMemo(
     () => FOCUS_LENSES.find((item) => item.id === lens) ?? FOCUS_LENSES[0],
@@ -531,32 +544,32 @@ export function CoinTracAIConsole({
 
   const thinkingLabels = isId
     ? [
-        "Menghubungkan ke Muse Spark 1.3...",
+        "Menghubungkan ke CoinTrac AI...",
         "Memanggil tool pasar deterministik CoinTrac...",
         "Menyusun ringkasan terverifikasi & evidence_id...",
       ]
     : [
-        "Routing to Muse Spark 1.3...",
+        "Routing to CoinTrac AI...",
         "Running CoinTrac deterministic market tools...",
         "Synthesizing verified numbers & evidence_id...",
       ];
 
-  const renderComposer = (centered: boolean) => (
+  const renderComposer = () => (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         void handleFormSubmit();
       }}
-      className={`w-full ${centered ? "mx-auto max-w-[700px]" : "mx-auto max-w-[760px]"}`}
+      className="mx-auto w-full max-w-[760px]"
     >
-      <div className="ct-surface-featured rounded-[26px] transition-all focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-primary/20">
+      <div className="ct-surface-featured rounded-[20px] transition-all focus-within:border-primary/70 focus-within:ring-2 focus-within:ring-primary/20 sm:rounded-[26px]">
         <label htmlFor="cointrac-gpt-input" className="sr-only">
           {isId ? "Tanyakan apa saja kepada CoinTrac AI" : "Ask CoinTrac AI anything"}
         </label>
         <textarea
           ref={inputRef}
           id="cointrac-gpt-input"
-          rows={centered ? 2 : 1}
+          rows={1}
           value={input}
           disabled={sending || composerLocked}
           onChange={(e) => setInput(e.target.value)}
@@ -579,34 +592,32 @@ export function CoinTracAIConsole({
                   ? "Tanyakan apa saja soal pasar kripto, koin, movers, atau Hidden Gems..."
                   : "Ask anything about crypto regime, coins, movers, or Hidden Gems..."
           }
-          className="max-h-44 min-h-[52px] w-full resize-none border-0 bg-transparent px-5 pt-4 pb-2 text-[14.5px] leading-relaxed text-foreground outline-none placeholder:text-subtle-foreground focus:outline-none focus-visible:outline-none"
+          className="max-h-40 min-h-[48px] w-full resize-none border-0 bg-transparent px-4 pt-3 pb-1.5 text-base leading-relaxed text-foreground outline-none placeholder:text-subtle-foreground focus:outline-none focus-visible:outline-none sm:max-h-44 sm:min-h-[52px] sm:px-5 sm:pt-4 sm:pb-2 sm:text-[14.5px]"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2.5 sm:px-4 sm:pb-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {/* Sleek Custom Focus Lens Popover */}
             <div ref={lensMenuRef} className="relative">
               <button
                 type="button"
                 aria-expanded={lensMenuOpen}
                 onClick={() => setLensMenuOpen((v) => !v)}
-                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors sm:h-8 sm:min-h-0 sm:px-3 sm:text-[11.5px] ${
                   lens !== "all" || lensMenuOpen
                     ? "border-primary/45 bg-primary/12 text-link"
                     : "border-border/80 bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
                 }`}
               >
-                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
-                <span>{isId ? activeLens.labelId : activeLens.labelEn}</span>
-                <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
+                <SlidersHorizontal className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="max-w-[132px] truncate sm:max-w-none">
+                  {isId ? activeLens.labelId : activeLens.labelEn}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />
               </button>
 
               {lensMenuOpen ? (
-                <div
-                  className={`ct-surface-featured absolute left-0 z-30 w-60 rounded-[14px] p-1.5 ${
-                    centered ? "top-10" : "bottom-10"
-                  }`}
-                >
+                <div className="ct-surface-featured absolute bottom-11 left-0 z-30 w-60 max-w-[calc(100vw-2rem)] rounded-[14px] p-1.5 sm:bottom-10">
                   {FOCUS_LENSES.map((item) => {
                     const selected = item.id === lens;
                     return (
@@ -641,18 +652,18 @@ export function CoinTracAIConsole({
                   ? "Lewati cache jawaban AI dan ambil data baru"
                   : "Skip cached AI response and query live"
               }
-              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11.5px] font-medium transition-colors ${
+              className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors sm:h-8 sm:min-h-0 sm:px-3 sm:text-[11.5px] ${
                 bypassCache
                   ? "border-primary/45 bg-primary/12 text-link"
                   : "border-border/80 bg-background/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
               }`}
             >
-              <Zap className="h-3 w-3" aria-hidden="true" />
+              <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
               <span>{isId ? "Data Live" : "Live"}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             {lowQuotaWarning && quota ? (
               <span className="rounded-full border border-warning/40 bg-warning-soft/30 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-warning">
                 {isId
@@ -670,7 +681,7 @@ export function CoinTracAIConsole({
               type="submit"
               disabled={!input.trim() || sending || composerLocked}
               aria-label={isId ? "Kirim pesan" : "Send message"}
-              className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-all disabled:cursor-not-allowed disabled:bg-muted disabled:text-disabled-foreground disabled:shadow-none ${
+              className={`flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all disabled:cursor-not-allowed disabled:bg-muted disabled:text-disabled-foreground disabled:shadow-none sm:h-9 sm:w-9 ${
                 input.trim() && !sending && !composerLocked
                   ? "ct-btn-glow bg-primary text-primary-foreground hover:bg-primary-hover"
                   : "bg-muted text-disabled-foreground"
@@ -718,7 +729,7 @@ export function CoinTracAIConsole({
                   type="button"
                   onClick={() => deleteThread(thr.id)}
                   aria-label={isId ? "Hapus percakapan" : "Delete chat"}
-                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-destructive-soft hover:text-destructive"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-subtle-foreground opacity-75 transition-opacity hover:bg-destructive-soft hover:text-destructive sm:h-7 sm:w-7 sm:opacity-0 sm:group-hover:opacity-100"
                 >
                   <Trash2 className="h-3 w-3" aria-hidden="true" />
                 </button>
@@ -876,7 +887,10 @@ export function CoinTracAIConsole({
           onClick={() => setMobileRailOpen(false)}
         >
           <aside
-            className="h-full w-[276px] border-r border-border bg-card shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isId ? "Riwayat chat CoinTrac AI" : "CoinTrac AI chat history"}
+            className="h-full w-[min(85vw,300px)] border-r border-border bg-card shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             {renderThreadRail(true)}
@@ -896,13 +910,13 @@ export function CoinTracAIConsole({
         ) : null}
 
         {/* Minimalist GPT Top Model Bar */}
-        <header className="relative z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-3 backdrop-blur-md sm:px-5">
-          <div className="flex items-center gap-1.5">
+        <header className="relative z-20 flex min-h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background/70 px-2.5 backdrop-blur-md sm:h-13 sm:px-5">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setMobileRailOpen(true)}
               aria-label={isId ? "Buka riwayat chat" : "Open chat history"}
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9 sm:w-9 lg:hidden"
             >
               <PanelLeft className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -911,31 +925,42 @@ export function CoinTracAIConsole({
               type="button"
               onClick={() => setRailOpen((v) => !v)}
               aria-label={railOpen ? "Hide chat sidebar" : "Show chat sidebar"}
-              className="hidden h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground hover:bg-muted hover:text-foreground lg:flex"
+              className="hidden h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted-foreground hover:bg-muted hover:text-foreground lg:flex"
             >
               <PanelLeft className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            <div ref={quotaMenuRef} className="relative">
+            <div ref={quotaMenuRef} className="relative min-w-0">
               <button
                 type="button"
+                aria-expanded={quotaMenuOpen}
                 onClick={() => setQuotaMenuOpen((v) => !v)}
-                className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[10px] px-2.5 text-sm font-semibold text-foreground transition-colors hover:bg-muted/70"
+                className="inline-flex h-10 max-w-full cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-sm font-semibold text-foreground transition-colors hover:bg-muted/70 sm:h-9 sm:gap-2 sm:px-2.5"
               >
-                <Sparkles className="h-4 w-4 text-link" aria-hidden="true" />
-                <span>CoinTrac AI</span>
-                <span className="rounded-full border border-border bg-card/80 px-2 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
-                  {quota?.model ?? "muse-spark-1.3"}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 text-subtle-foreground" aria-hidden="true" />
+                <Sparkles className="h-4 w-4 shrink-0 text-link" aria-hidden="true" />
+                <span className="truncate">CoinTrac AI</span>
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full sm:hidden ${
+                    aiReady ? "bg-positive" : "bg-warning"
+                  }`}
+                  aria-hidden="true"
+                />
+                {isAdminSandbox ? (
+                  <span className="inline-flex items-center rounded-full border border-border bg-card/80 px-2 py-0.5 font-mono text-[10.5px] font-medium text-muted-foreground">
+                    <span className="max-w-[116px] truncate sm:max-w-none">
+                      {quota?.model ?? "muse-spark-1.3"}
+                    </span>
+                  </span>
+                ) : null}
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-subtle-foreground" aria-hidden="true" />
               </button>
 
               {quotaMenuOpen ? (
-                <div className="ct-surface-featured absolute top-11 left-0 z-30 w-72 rounded-[14px] p-3.5">
+                <div className="ct-surface-featured absolute top-11 left-0 z-30 w-72 max-w-[calc(100vw-1.5rem)] rounded-[14px] p-3.5">
                   <div className="flex items-center justify-between border-b border-border pb-2.5">
                     <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-foreground">
                       <Cpu className="h-3.5 w-3.5 text-link" aria-hidden="true" />
-                      {quota?.model ?? "muse-spark-1.3"}
+                      {isAdminSandbox ? (quota?.model ?? "muse-spark-1.3") : "CoinTrac AI"}
                     </span>
                     <span
                       className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
@@ -1111,16 +1136,12 @@ export function CoinTracAIConsole({
           </div>
         ) : null}
 
-        {/* Empty State (Flagship Centered Stage) vs Active Conversation Stream */}
+        {/* Empty State vs Active Conversation Stream */}
         {turns.length === 0 ? (
-          <div className="relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-8 sm:px-6">
-            <div className="w-full max-w-[700px] space-y-6">
-              <div className="space-y-3 text-center">
-                <div className="ct-enter inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-link">
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Muse Spark 1.3 · 13 Live Tools</span>
-                </div>
-                <h1 className="ct-enter-delay-1 text-2xl font-semibold tracking-[-0.03em] text-foreground sm:text-[34px] sm:leading-[1.12]">
+          <div className="relative z-10 min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-5 sm:px-6 sm:py-8">
+            <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-5 sm:gap-6">
+              <div className="space-y-2.5 text-center sm:space-y-3">
+                <h1 className="ct-enter-delay-1 text-[22px] leading-tight font-semibold tracking-[-0.03em] text-foreground sm:text-[34px] sm:leading-[1.12]">
                   {isId
                     ? "Analis Kripto Institusional Berbasis Bukti."
                     : "Crypto Market Intelligence, Grounded in Evidence."}
@@ -1132,16 +1153,14 @@ export function CoinTracAIConsole({
                 </p>
               </div>
 
-              <div className="ct-enter-delay-2">{renderComposer(true)}</div>
-
-              <div className="ct-enter-delay-3 grid gap-2.5 sm:grid-cols-2">
+              <div className="ct-enter-delay-3 grid gap-2 sm:grid-cols-2 sm:gap-2.5">
                 {visibleStarters.map((card) => (
                   <button
                     key={card.id}
                     type="button"
                     disabled={sending || composerLocked}
                     onClick={() => void executePrompt(isId ? card.promptId : card.promptEn)}
-                    className="ct-surface-card group flex cursor-pointer items-start gap-3 rounded-[14px] p-3.5 text-left transition-all hover:border-primary/45 hover:bg-card-elevated disabled:cursor-not-allowed disabled:opacity-50"
+                    className="ct-surface-card group flex min-h-[60px] cursor-pointer items-start gap-3 rounded-[14px] p-3 text-left transition-all hover:border-primary/45 hover:bg-card-elevated disabled:cursor-not-allowed disabled:opacity-50 sm:p-3.5"
                   >
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-primary/25 bg-primary/10">
                       <StarterIcon kind={card.icon} />
@@ -1151,29 +1170,34 @@ export function CoinTracAIConsole({
                         <span className="truncate text-xs font-semibold text-foreground group-hover:text-link">
                           {isId ? card.titleId : card.titleEn}
                         </span>
-                        <span className="font-mono text-[9.5px] font-semibold tracking-wider text-subtle-foreground">
+                        <span className="shrink-0 font-mono text-[9.5px] font-semibold tracking-wider text-subtle-foreground">
                           {card.tag}
                         </span>
                       </div>
-                      <p className="mt-0.5 line-clamp-1 text-[11.5px] text-muted-foreground">
+                      <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-muted-foreground sm:line-clamp-1">
                         {isId ? card.descId : card.descEn}
                       </p>
                     </div>
                   </button>
                 ))}
               </div>
+
+              <TradingDisclaimer
+                variant="compact"
+                context="ai_analysis"
+                expandable
+                showTermsLink={!isAdminSandbox}
+              />
             </div>
           </div>
         ) : (
-          <>
-            {/* Editorial Conversation Stream */}
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-              <div className="mx-auto max-w-[760px] space-y-8">
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6 sm:py-6">
+              <div className="mx-auto max-w-[760px] space-y-6 sm:space-y-8">
                 {turns.map((turn, idx) =>
                   turn.role === "user" ? (
                     <div key={turn.id} className="ct-code-swap flex justify-end">
-                      <div className="group flex max-w-[82%] flex-col items-end gap-1.5">
-                        <div className="rounded-[22px] rounded-br-[6px] border border-primary/35 bg-primary/14 px-4.5 py-3 text-[14.5px] leading-relaxed text-foreground">
+                      <div className="group flex max-w-[90%] flex-col items-end gap-1 sm:max-w-[82%] sm:gap-1.5">
+                        <div className="break-words rounded-[20px] rounded-br-[6px] border border-primary/35 bg-primary/14 px-3.5 py-2.5 text-[14px] leading-relaxed text-foreground sm:rounded-[22px] sm:px-4.5 sm:py-3 sm:text-[14.5px]">
                           {turn.content}
                         </div>
                         <button
@@ -1182,19 +1206,24 @@ export function CoinTracAIConsole({
                             setInput(turn.content);
                             inputRef.current?.focus();
                           }}
-                          className="cursor-pointer px-2 font-mono text-[10.5px] text-subtle-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-link"
+                          className="min-h-7 cursor-pointer px-2 font-mono text-[10.5px] text-subtle-foreground opacity-75 transition-opacity hover:text-link sm:opacity-0 sm:group-hover:opacity-100"
                         >
                           {isId ? "Edit prompt" : "Reuse prompt"}
                         </button>
                       </div>
                     </div>
                   ) : turn.error ? (
-                    <div key={turn.id} className="ct-code-swap flex items-start gap-3.5">
-                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-destructive/40 bg-destructive-soft text-destructive">
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
-                      <div className="flex-1 space-y-2.5 rounded-2xl border border-destructive/40 bg-destructive-soft/25 px-4 py-3.5">
-                        <p className="font-mono text-xs font-semibold text-destructive">
+                    <div key={turn.id} className="ct-code-swap flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3.5">
+                      <div className="flex items-center gap-2 sm:mt-0.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-destructive/40 bg-destructive-soft text-destructive sm:h-7 sm:w-7">
+                          <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-destructive sm:hidden">
+                          Error {turn.error.status}
+                        </span>
+                      </div>
+                      <div className="flex-1 space-y-2.5 rounded-2xl border border-destructive/40 bg-destructive-soft/25 px-3.5 py-3 sm:px-4 sm:py-3.5">
+                        <p className="hidden font-mono text-xs font-semibold text-destructive sm:block">
                           Error {turn.error.status}
                         </p>
                         <p className="text-xs leading-relaxed text-foreground">
@@ -1212,10 +1241,15 @@ export function CoinTracAIConsole({
                       </div>
                     </div>
                   ) : (
-                    <div key={turn.id} className="ct-code-swap flex items-start gap-3.5">
-                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/14 text-link">
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      </span>
+                    <div key={turn.id} className="ct-code-swap flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3.5">
+                      <div className="flex items-center gap-2 sm:mt-0.5">
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/14 text-link sm:h-7 sm:w-7">
+                          <Sparkles className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-foreground sm:hidden">
+                          CoinTrac AI
+                        </span>
+                      </div>
                       <div className="min-w-0 flex-1 space-y-3">
                         {/* Deterministic Structured Summary Cards, Tables & Sparkline */}
                         {turn.meta?.structured_cards ? (
@@ -1377,15 +1411,20 @@ export function CoinTracAIConsole({
                 )}
 
                 {sending ? (
-                  <div className="flex items-start gap-3.5">
-                    <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/14 text-link">
-                      <Sparkles className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                    </span>
-                    <div className="space-y-2 pt-1">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3.5">
+                    <div className="flex items-center gap-2 sm:mt-0.5">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-primary/40 bg-primary/14 text-link sm:h-7 sm:w-7">
+                        <Sparkles className="h-3 w-3 animate-pulse sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="font-mono text-[11px] font-semibold text-foreground sm:hidden">
+                        CoinTrac AI
+                      </span>
+                    </div>
+                    <div className="space-y-2 sm:pt-1">
                       <p className="font-mono text-xs text-link">
                         {thinkingLabels[thinkingStage]}
                       </p>
-                      <div className="h-[2px] w-48 overflow-hidden rounded-full bg-border/50">
+                      <div className="h-[2px] w-48 max-w-full overflow-hidden rounded-full bg-border/50">
                         <div className="ct-progress-bar h-full w-2/5 rounded-full bg-primary" />
                       </div>
                     </div>
@@ -1393,18 +1432,23 @@ export function CoinTracAIConsole({
                 ) : null}
               </div>
             </div>
-
-            {/* Bottom Floating Composer */}
-            <div className="bg-gradient-to-t from-background via-background/95 to-transparent px-3 pt-3 pb-3 sm:px-6 sm:pb-4">
-              {renderComposer(false)}
-              <p className="mt-2 text-center text-[11px] text-subtle-foreground">
-                {isId
-                  ? "CoinTrac AI memverifikasi angka lewat tool deterministik · Nilai kosong tetap null, bukan saran finansial."
-                  : "CoinTrac AI verifies numbers via deterministic tools · Missing values stay null, not financial advice."}
-              </p>
-            </div>
-          </>
         )}
+
+        {/* Persistent Bottom-Docked Composer (Ergonomic Thumb Zone on Empty & Active Views) */}
+        <div className="relative z-10 shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-2.5 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-3 sm:pb-4">
+          {renderComposer()}
+          {turns.length > 0 ? (
+            <p className="mt-1.5 px-2 text-center text-[10.5px] leading-snug text-subtle-foreground sm:mt-2 sm:text-[11px]">
+              {COMPACT_DISCLAIMER[locale]}{" "}
+              <Link
+                href="/terms#risk-disclosure"
+                className="font-mono text-link underline-offset-2 hover:underline"
+              >
+                {DISCLAIMER_UI_LABELS[locale].termsLinkLabel}
+              </Link>
+            </p>
+          ) : null}
+        </div>
       </div>
     </div>
   );

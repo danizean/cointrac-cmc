@@ -1,18 +1,25 @@
 "use client";
 
-import { BarChart3, GitCompareArrows, Play, TrendingUp } from "lucide-react";
+import { BarChart3, GitCompareArrows, Play, Plus, TrendingUp, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
+import { CoinLogo } from "@/components/coin-logo";
 import { Button, PageHeader } from "@/components/ui/primitives";
 import { runIntelligenceTool } from "@/lib/api";
 import { readDeskCache, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import { symbolList, validateToolInput } from "@/lib/tool-input";
 import type { EvidenceEnvelope, ToolName } from "@/lib/types";
 import { NAV_LABELS, workspaceCopy } from "@/lib/workspace-copy";
+import { CoinCombobox, CURATED_COIN_OPTIONS } from "./coin-combobox";
 import { DeskHeaderActions, DeskResultArea, type DeskError } from "./desk-chrome";
 
 const QUICK_ASSETS = ["BTC", "ETH", "SOL", "AVAX", "LINK", "ONDO", "NEAR", "UNI"] as const;
+const QUICK_PEERS = ["ETH", "SOL", "AVAX", "LINK", "SUI", "NEAR", "BNB", "UNI"] as const;
+
+const CMC_ID_BY_SYMBOL = new Map<string, number | null>(
+  CURATED_COIN_OPTIONS.map((item) => [item.symbol, item.cmcId]),
+);
 
 type AssetMode = Extract<ToolName, "analyze_asset" | "compare_assets" | "analyze_momentum">;
 
@@ -25,7 +32,7 @@ interface AssetCachedPayload {
 }
 
 const INPUT =
-  "mt-1.5 min-h-11 sm:min-h-10 w-full min-w-0 rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none";
+  "mt-1.5 min-h-11 sm:min-h-10 w-full min-w-0 rounded-[10px] border border-border-strong/75 bg-input-bg px-3 py-2 font-mono text-base sm:text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20";
 
 const MODE_TABS: {
   id: AssetMode;
@@ -38,11 +45,29 @@ const MODE_TABS: {
   { id: "analyze_momentum", labelEn: "Momentum", labelId: "Cek Momentum", icon: TrendingUp },
 ];
 
+function cacheKeyForAsset(
+  tool: AssetMode,
+  symbol: string,
+  peers: string,
+  quote: string,
+): string {
+  const sym = symbol.trim().toUpperCase() || "BTC";
+  const q = quote.trim().toUpperCase() || "USD";
+  if (tool === "analyze_asset") {
+    return `assets:${tool}:${sym}:${q}`;
+  }
+  const normalizedPeers = symbolList(peers).join(",");
+  return `assets:${tool}:${sym}:${normalizedPeers}:${q}`;
+}
+
 export function AssetDesk() {
   const { locale } = useAppPreferences();
+  const isId = locale === "id";
   const searchParams = useSearchParams();
   const querySymbol = searchParams.get("symbol")?.trim().toUpperCase() ?? "";
   const copy = workspaceCopy(locale);
+  const primaryLabelId = useId();
+  const peersInputId = useId();
 
   const cached = useDeskCache<AssetCachedPayload>("assets:last");
 
@@ -57,6 +82,15 @@ export function AssetDesk() {
   const [liveEnvelopes, setLiveEnvelopes] = useState<EvidenceEnvelope[] | null>(null);
   const [liveCachedAt, setLiveCachedAt] = useState<number | null>(null);
   const initialized = useRef(false);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mode = modeOverride ?? cached?.value.tool ?? "analyze_asset";
   const symbol = symbolOverride ?? cached?.value.symbol ?? "BTC";
@@ -88,10 +122,12 @@ export function AssetDesk() {
         return;
       }
 
+      const reqSeq = ++requestSeqRef.current;
       setValidation(null);
       setRunning(true);
       setError(null);
       const result = await runIntelligenceTool(tool, params);
+      if (!mountedRef.current || requestSeqRef.current !== reqSeq) return;
       setRunning(false);
       if (!result.ok) {
         setError({
@@ -104,13 +140,15 @@ export function AssetDesk() {
 
       const next = [result.data];
       setLiveEnvelopes(next);
-      const ts = writeDeskCache<AssetCachedPayload>("assets:last", {
+      const payload: AssetCachedPayload = {
         tool,
         symbol: activeSym,
         peers: activePeers,
         quote: quoteCurrency,
         envelopes: next,
-      });
+      };
+      const ts = writeDeskCache(cacheKeyForAsset(tool, activeSym, activePeers, quoteCurrency), payload);
+      writeDeskCache("assets:last", payload);
       setLiveCachedAt(ts);
     },
     [mode, peers, quote, symbol],
@@ -131,10 +169,43 @@ export function AssetDesk() {
     void Promise.resolve().then(() => void run({ tool: "analyze_asset", symbol: querySymbol }));
   }, [querySymbol, run]);
 
+  function activateCachedOrRun(
+    nextMode: AssetMode,
+    nextSymbol: string,
+    nextPeers: string,
+    nextQuote: string,
+  ) {
+    const key = cacheKeyForAsset(nextMode, nextSymbol, nextPeers, nextQuote);
+    const hit = readDeskCache<AssetCachedPayload>(key);
+    if (hit && hit.value.envelopes.length > 0) {
+      requestSeqRef.current += 1;
+      setRunning(false);
+      setValidation(null);
+      setError(null);
+      setLiveEnvelopes(hit.value.envelopes);
+      setLiveCachedAt(hit.cachedAt);
+      writeDeskCache("assets:last", hit.value);
+      return;
+    }
+    if (!running) {
+      void run({ tool: nextMode, symbol: nextSymbol, peers: nextPeers, quote: nextQuote });
+    }
+  }
+
+  function togglePeerTicker(ticker: string) {
+    const current = symbolList(peers);
+    const nextList = current.includes(ticker)
+      ? current.filter((item) => item !== ticker)
+      : [...current, ticker].slice(0, 7);
+    setPeersOverride(nextList.join(", "));
+  }
+
   const showPeersInput = mode === "compare_assets" || mode === "analyze_momentum";
+  const normalizedSymbol = symbol.trim().toUpperCase() || "BTC";
+  const activePeerList = symbolList(peers);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title={NAV_LABELS[locale].assets}
         description={copy.assetsBody}
@@ -144,18 +215,18 @@ export function AssetDesk() {
             running={running}
             onSelectQuote={(nextQuote) => {
               setQuoteOverride(nextQuote);
-              if (!running) void run({ quote: nextQuote });
+              activateCachedOrRun(mode, symbol, peers, nextQuote);
             }}
             onRefresh={() => void run()}
           />
         }
       />
 
-      <div className="ct-surface-featured space-y-4 rounded-[16px] p-4 sm:p-5">
+      <div className="ct-surface-featured space-y-4 rounded-[16px] p-3.5 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="group"
-            aria-label={locale === "id" ? "Mode analisis koin" : "Asset analysis mode"}
+            aria-label={isId ? "Mode analisis koin" : "Asset analysis mode"}
             className="flex flex-wrap items-center gap-1.5"
           >
             {MODE_TABS.map((tab) => {
@@ -165,43 +236,54 @@ export function AssetDesk() {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={active}
                   disabled={running}
                   onClick={() => {
                     setModeOverride(tab.id);
-                    if (!running) void run({ tool: tab.id });
+                    activateCachedOrRun(tab.id, symbol, peers, quote);
                   }}
-                  className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                  className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
                     active
                       ? "border-primary/50 bg-primary/14 text-link"
                       : "border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{locale === "id" ? tab.labelId : tab.labelEn}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{isId ? tab.labelId : tab.labelEn}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            role="group"
+            aria-label={isId ? "Pilihan koin cepat" : "Quick coin presets"}
+            className="flex flex-wrap items-center gap-1.5"
+          >
             {QUICK_ASSETS.map((ticker) => {
-              const active = symbol.trim().toUpperCase() === ticker;
+              const active = normalizedSymbol === ticker;
               return (
                 <button
                   key={ticker}
                   type="button"
+                  aria-pressed={active}
                   disabled={running}
                   onClick={() => {
                     setSymbolOverride(ticker);
-                    if (!running) void run({ symbol: ticker });
+                    activateCachedOrRun(mode, ticker, peers, quote);
                   }}
-                  className={`min-h-8 cursor-pointer rounded-full border px-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                  className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
                     active
                       ? "border-primary/50 bg-primary/14 text-link"
                       : "border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"
                   }`}
                 >
-                  {ticker}
+                  <CoinLogo
+                    cmcId={CMC_ID_BY_SYMBOL.get(ticker) ?? null}
+                    symbol={ticker}
+                    size="sm"
+                  />
+                  <span>{ticker}</span>
                 </button>
               );
             })}
@@ -209,32 +291,41 @@ export function AssetDesk() {
         </div>
 
         <form
-          className={`grid gap-3.5 ${showPeersInput ? "sm:grid-cols-[1fr_1fr_auto]" : "sm:grid-cols-[1fr_auto]"}`}
+          className={`grid gap-3.5 ${showPeersInput ? "sm:grid-cols-[minmax(220px,1fr)_1.2fr_auto]" : "sm:grid-cols-[minmax(240px,1fr)_auto]"}`}
           onSubmit={(event) => {
             event.preventDefault();
             if (!running) void run();
           }}
         >
-          <label className="text-xs font-medium text-muted-foreground">
-            {locale === "id" ? "Koin Utama" : "Primary Coin"}
-            <input
-              className={INPUT}
+          <div className="min-w-0">
+            <span id={primaryLabelId} className="block text-xs font-medium text-muted-foreground">
+              {isId ? "Koin Utama" : "Primary Coin"}
+            </span>
+            <CoinCombobox
               value={symbol}
-              placeholder="BTC"
-              onChange={(event) => setSymbolOverride(event.target.value)}
+              disabled={running}
+              locale={locale}
+              labelId={primaryLabelId}
+              onSelect={(nextSym) => {
+                setSymbolOverride(nextSym);
+                activateCachedOrRun(mode, nextSym, peers, quote);
+              }}
             />
-          </label>
+          </div>
 
           {showPeersInput ? (
-            <label className="text-xs font-medium text-muted-foreground">
-              {locale === "id" ? "Bandingkan dengan (pisahkan koma)" : "Compare With (comma-separated)"}
+            <div className="min-w-0">
+              <label htmlFor={peersInputId} className="block text-xs font-medium text-muted-foreground">
+                {isId ? "Bandingkan dengan (pisahkan koma)" : "Compare With (comma-separated)"}
+              </label>
               <input
+                id={peersInputId}
                 className={INPUT}
                 value={peers}
                 placeholder="ETH, SOL"
                 onChange={(event) => setPeersOverride(event.target.value)}
               />
-            </label>
+            </div>
           ) : null}
 
           <div className="flex items-end">
@@ -248,20 +339,52 @@ export function AssetDesk() {
               {!running ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : null}
               <span>
                 {mode === "compare_assets"
-                  ? locale === "id"
+                  ? isId
                     ? "Bandingkan"
                     : "Compare"
                   : mode === "analyze_momentum"
-                    ? locale === "id"
+                    ? isId
                       ? "Cek Momentum"
                       : "Check Momentum"
-                    : locale === "id"
+                    : isId
                       ? "Analisis"
                       : "Analyze"}
               </span>
             </Button>
           </div>
         </form>
+
+        {showPeersInput ? (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-3">
+            <span className="mr-1 font-mono text-[10.5px] uppercase tracking-wider text-subtle-foreground">
+              {isId ? "Tambah cepat:" : "Quick peers:"}
+            </span>
+            {QUICK_PEERS.filter((ticker) => ticker !== normalizedSymbol).map((ticker) => {
+              const included = activePeerList.includes(ticker);
+              return (
+                <button
+                  key={ticker}
+                  type="button"
+                  aria-pressed={included}
+                  disabled={running}
+                  onClick={() => togglePeerTicker(ticker)}
+                  className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border px-2.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-7 ${
+                    included
+                      ? "border-primary/45 bg-primary/12 text-link"
+                      : "border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"
+                  }`}
+                >
+                  {included ? (
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <Plus className="h-3 w-3 opacity-70" aria-hidden="true" />
+                  )}
+                  <span>{ticker}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       <DeskResultArea
@@ -272,19 +395,19 @@ export function AssetDesk() {
         cachedAt={cachedAt}
         onRetry={() => void run()}
         emptyIcon={<BarChart3 className="h-5 w-5 text-link" aria-hidden="true" />}
-        emptyTitle={locale === "id" ? "Pilih koin di atas" : "Pick a coin above"}
+        emptyTitle={isId ? "Pilih koin di atas" : "Pick a coin above"}
         emptyDescription={
-          locale === "id"
-            ? "Klik ticker populer atau tekan Analisis untuk melihat harga, likuiditas, dan perbandingan koin."
-            : "Click any popular ticker or press Analyze to inspect price, liquidity, and peer comparisons."
+          isId
+            ? "Cari koin dari dropdown Koin Utama atau tekan Analisis untuk melihat harga, likuiditas, dan perbandingan."
+            : "Search any coin in Primary Coin or press Analyze to inspect price, liquidity, and peer comparisons."
         }
         emptyAction={
           <Button variant="primary" size="md" onClick={() => void run()} className="ct-btn-glow">
             <Play className="h-3.5 w-3.5" aria-hidden="true" />
             <span>
-              {locale === "id"
-                ? `Analisis ${symbol.trim().toUpperCase() || "BTC"}`
-                : `Analyze ${symbol.trim().toUpperCase() || "BTC"}`}
+              {isId
+                ? `Analisis ${normalizedSymbol}`
+                : `Analyze ${normalizedSymbol}`}
             </span>
           </Button>
         }

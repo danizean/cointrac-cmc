@@ -239,6 +239,62 @@ export const PLAYGROUND_PRESETS: PlaygroundPreset[] = [
   },
 ];
 
+export interface McpToolCatalogEntry {
+  name: string;
+  label: string;
+  category: "intelligence" | "hidden-gems" | "platform";
+  summary: string;
+  creditNote: string;
+  playgroundTool?: ToolName;
+}
+
+export const MCP_ADDITIONAL_TOOLS: McpToolCatalogEntry[] = [
+  {
+    name: "get_capabilities",
+    label: "Platform Capabilities",
+    category: "platform",
+    summary:
+      "Inspect current plan tier, credit budget percentage, and which tools run in FULL or FALLBACK mode.",
+    creditNote: "0 CMC credits · no key setup required",
+  },
+  {
+    name: "list_hidden_gem_candidates",
+    label: "List Hidden Gem Candidates",
+    category: "hidden-gems",
+    summary:
+      "Read persisted Hidden Gem V1.2 candidates scoped to your account, filtered by track, horizon, or score.",
+    creditNote: "0 CMC credits · scoped account read",
+  },
+  {
+    name: "get_hidden_gem_detail",
+    label: "Hidden Gem Candidate Detail",
+    category: "hidden-gems",
+    summary:
+      "Inspect component pillar breakdown, effective weights, penalties, metric evidence, and outcome checkpoints.",
+    creditNote: "0 CMC credits · scoped account read",
+  },
+  {
+    name: "get_hidden_gem_quality_stats",
+    label: "Hidden Gem Quality Stats",
+    category: "hidden-gems",
+    summary:
+      "Evaluate historical outcome quality (positive_7d_rate, avg_rel_btc_7d, mean_mae_30d) by score version and track.",
+    creditNote: "0 CMC credits · historical telemetry",
+  },
+];
+
+export function allMcpTools(): McpToolCatalogEntry[] {
+  const coreTools: McpToolCatalogEntry[] = TOOL_CATALOG.map((tool) => ({
+    name: tool.name,
+    label: tool.label,
+    category: "intelligence",
+    summary: tool.summary,
+    creditNote: "EvidenceEnvelope[T] · typed outputSchema",
+    playgroundTool: tool.name,
+  }));
+  return [...coreTools, ...MCP_ADDITIONAL_TOOLS];
+}
+
 export function publicMcpUrl(): string {
   const configured = process.env.NEXT_PUBLIC_MCP_PUBLIC_URL?.trim();
   if (configured) return configured.replace(/\/$/, "");

@@ -1,17 +1,17 @@
 "use client";
 
 import { ChevronDown, ChevronUp, Play, SlidersHorizontal, TrendingUp } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { Button, PageHeader } from "@/components/ui/primitives";
 import { runIntelligenceTool } from "@/lib/api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { readDeskCache, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import type { EvidenceEnvelope, RankBy } from "@/lib/types";
 import { NAV_LABELS, workspaceCopy } from "@/lib/workspace-copy";
 import { DeskHeaderActions, DeskResultArea, type DeskError } from "./desk-chrome";
 
 const INPUT =
-  "mt-1.5 min-h-11 sm:min-h-10 w-full min-w-0 rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none";
+  "mt-1.5 min-h-11 sm:min-h-10 w-full min-w-0 rounded-[10px] border border-border-strong/75 bg-input-bg px-3 py-2 font-mono text-base sm:text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20";
 
 interface MoverPreset {
   id: string;
@@ -116,6 +116,18 @@ function formatCompactHint(raw: string): string | null {
   return `$${n}`;
 }
 
+function cacheKeyForMovers(opts: {
+  quote: string;
+  minCap: string;
+  minVol: string;
+  maxGain: string;
+  rankBy: RankBy;
+  universe: string;
+  limit: string;
+}): string {
+  return `movers:${opts.quote.trim().toUpperCase() || "USD"}:${opts.rankBy}:${opts.minCap}:${opts.minVol}:${opts.maxGain}:${opts.universe}:${opts.limit}`;
+}
+
 export function MoversDesk() {
   const { locale } = useAppPreferences();
   const copy = workspaceCopy(locale);
@@ -136,6 +148,16 @@ export function MoversDesk() {
   const [error, setError] = useState<DeskError | null>(null);
   const [liveEnvelopes, setLiveEnvelopes] = useState<EvidenceEnvelope[] | null>(null);
   const [liveCachedAt, setLiveCachedAt] = useState<number | null>(null);
+  const initialized = useRef(false);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const quote = quoteOverride ?? cached?.value.quote ?? "USD";
   const activePreset = presetOverride ?? cached?.value.activePreset ?? "anti-chase";
@@ -179,6 +201,7 @@ export function MoversDesk() {
         );
         return;
       }
+      const reqSeq = ++requestSeqRef.current;
       setValidation(null);
       setRunning(true);
       setError(null);
@@ -199,6 +222,7 @@ export function MoversDesk() {
         limit: parsedLimit,
         universe_size: parsedUniverse,
       });
+      if (!mountedRef.current || requestSeqRef.current !== reqSeq) return;
       setRunning(false);
       if (!result.ok) {
         setError({
@@ -211,7 +235,7 @@ export function MoversDesk() {
 
       const next = [result.data];
       setLiveEnvelopes(next);
-      const ts = writeDeskCache<MoversCachedPayload>("movers:last", {
+      const payload: MoversCachedPayload = {
         quote: nextQuote,
         activePreset: nextPreset,
         minCap: nextMinCap,
@@ -221,11 +245,66 @@ export function MoversDesk() {
         limit: nextLimit,
         rankBy: nextRankBy,
         envelopes: next,
-      });
+      };
+      const ts = writeDeskCache(
+        cacheKeyForMovers({
+          quote: nextQuote,
+          minCap: nextMinCap,
+          minVol: nextMinVol,
+          maxGain: nextMaxGain,
+          rankBy: nextRankBy,
+          universe: nextUniverse,
+          limit: nextLimit,
+        }),
+        payload,
+      );
+      writeDeskCache("movers:last", payload);
       setLiveCachedAt(ts);
     },
     [activePreset, limit, locale, maxGain, minCap, minVol, quote, rankBy, universe],
   );
+
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    if (readDeskCache<MoversCachedPayload>("movers:last")?.value.envelopes.length) {
+      return;
+    }
+    void Promise.resolve().then(() => void run());
+  }, [run]);
+
+  function activateCachedOrRun(next: {
+    quote?: string;
+    activePreset?: string;
+    minCap?: string;
+    minVol?: string;
+    maxGain?: string;
+    rankBy?: RankBy;
+    universe?: string;
+    limit?: string;
+  }) {
+    const resolved = {
+      quote: (next.quote ?? quote).trim().toUpperCase() || "USD",
+      minCap: next.minCap ?? minCap,
+      minVol: next.minVol ?? minVol,
+      maxGain: next.maxGain ?? maxGain,
+      rankBy: next.rankBy ?? rankBy,
+      universe: next.universe ?? universe,
+      limit: next.limit ?? limit,
+    };
+    const hit = readDeskCache<MoversCachedPayload>(cacheKeyForMovers(resolved));
+    if (hit && hit.value.envelopes.length > 0) {
+      requestSeqRef.current += 1;
+      setRunning(false);
+      setValidation(null);
+      setError(null);
+      setLiveEnvelopes(hit.value.envelopes);
+      setLiveCachedAt(hit.cachedAt);
+      writeDeskCache("movers:last", hit.value);
+      return;
+    }
+    if (!running) void run(next);
+  }
 
   function applyPreset(preset: MoverPreset) {
     setPresetOverride(preset.id);
@@ -235,17 +314,15 @@ export function MoversDesk() {
     setRankByOverride(preset.rankBy);
     setUniverseOverride(preset.universe);
     setLimitOverride(preset.limit);
-    if (!running) {
-      void run({
-        activePreset: preset.id,
-        minCap: preset.minCap,
-        minVol: preset.minVol,
-        maxGain: preset.maxGain,
-        rankBy: preset.rankBy,
-        universe: preset.universe,
-        limit: preset.limit,
-      });
-    }
+    activateCachedOrRun({
+      activePreset: preset.id,
+      minCap: preset.minCap,
+      minVol: preset.minVol,
+      maxGain: preset.maxGain,
+      rankBy: preset.rankBy,
+      universe: preset.universe,
+      limit: preset.limit,
+    });
   }
 
   const sortOptions: { value: RankBy; labelEn: string; labelId: string }[] = [
@@ -258,7 +335,7 @@ export function MoversDesk() {
   const minVolHint = formatCompactHint(minVol);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title={NAV_LABELS[locale].movers}
         description={copy.moversBody}
@@ -268,22 +345,23 @@ export function MoversDesk() {
             running={running}
             onSelectQuote={(nextQuote) => {
               setQuoteOverride(nextQuote);
-              if (!running) void run({ quote: nextQuote });
+              activateCachedOrRun({ quote: nextQuote });
             }}
             onRefresh={() => void run()}
           />
         }
       />
 
-      <div className="ct-surface-featured space-y-4 rounded-[16px] p-4 sm:p-5">
+      <div className="ct-surface-featured space-y-4 rounded-[16px] p-3.5 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-subtle-foreground">
             {locale === "id" ? "Strategi Pemindaian" : "Screener Strategy"}
           </span>
           <button
             type="button"
+            aria-expanded={showFilters}
             onClick={() => setShowFilters((v) => !v)}
-            className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background/80 px-3 font-mono text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
+            className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-background/80 px-3 font-mono text-[11px] font-medium text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground sm:min-h-8"
           >
             <SlidersHorizontal className="h-3 w-3 text-link" aria-hidden="true" />
             <span>{locale === "id" ? "Filter Kustom" : "Custom Filters"}</span>
@@ -295,25 +373,26 @@ export function MoversDesk() {
           </button>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
           {MOVER_PRESETS.map((preset) => {
             const active = activePreset === preset.id;
             return (
               <button
                 key={preset.id}
                 type="button"
+                aria-pressed={active}
                 disabled={running}
                 onClick={() => applyPreset(preset)}
-                className={`cursor-pointer rounded-[12px] border p-3 text-left transition-all disabled:opacity-60 ${
+                className={`cursor-pointer rounded-[12px] border p-2.5 text-left transition-colors disabled:opacity-60 sm:p-3 ${
                   active
-                    ? "border-primary/55 bg-primary/12 shadow-[0_0_20px_-8px_rgba(6,182,212,0.45)]"
+                    ? "border-primary/55 bg-primary/12"
                     : "border-border bg-background/70 hover:border-border-strong hover:bg-card-elevated/60"
                 }`}
               >
                 <p className={`text-xs font-semibold ${active ? "text-link" : "text-foreground"}`}>
                   {locale === "id" ? preset.labelId : preset.labelEn}
                 </p>
-                <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                <p className="mt-1 font-mono text-[10.5px] leading-snug text-muted-foreground sm:text-[11px]">
                   {locale === "id" ? preset.hintId : preset.hintEn}
                 </p>
               </button>
@@ -333,13 +412,14 @@ export function MoversDesk() {
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={active}
                     disabled={running}
                     onClick={() => {
                       setRankByOverride(opt.value);
                       setPresetOverride("custom");
-                      if (!running) void run({ rankBy: opt.value, activePreset: "custom" });
+                      activateCachedOrRun({ rankBy: opt.value, activePreset: "custom" });
                     }}
-                    className={`min-h-8 cursor-pointer rounded-full border px-3 font-mono text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                    className={`min-h-9 cursor-pointer rounded-full border px-3 font-mono text-[11px] font-medium transition-colors disabled:opacity-50 sm:min-h-8 ${
                       active
                         ? "border-primary/50 bg-primary/14 text-link"
                         : "border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"

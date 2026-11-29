@@ -39,7 +39,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       return (
         <code
           key={`${keyPrefix}-c-${idx}`}
-          className="rounded-[5px] border border-border bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-link"
+          className="break-words rounded-[5px] border border-border bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-link"
         >
           {inner}
         </code>
@@ -222,7 +222,7 @@ export function AiMarkdown({ text }: { text: string }) {
   const blocks = parseMarkdownBlocks(text);
 
   return (
-    <div className="space-y-3 text-[13.5px] leading-relaxed text-muted-foreground">
+    <div className="min-w-0 space-y-3 break-words text-[13.5px] leading-relaxed text-muted-foreground">
       {blocks.map((block, bIdx) => {
         if (block.type === "hr") {
           return <hr key={`hr-${bIdx}`} className="border-border/70" />;
@@ -246,7 +246,7 @@ export function AiMarkdown({ text }: { text: string }) {
           return (
             <div
               key={`tbl-${bIdx}`}
-              className="overflow-x-auto rounded-[12px] border border-border bg-background/60"
+              className="max-w-full overflow-x-auto rounded-[12px] border border-border bg-background/60"
             >
               <table className="w-full border-collapse text-left text-xs">
                 <thead>

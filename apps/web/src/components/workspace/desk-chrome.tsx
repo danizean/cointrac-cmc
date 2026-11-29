@@ -39,7 +39,7 @@ export function DeskHeaderActions({
       <div
         role="group"
         aria-label={locale === "id" ? "Mata uang" : "Currency"}
-        className="inline-flex h-9 items-center rounded-full border border-border bg-card/80 p-0.5"
+        className="inline-flex h-10 items-center rounded-full border border-border bg-card/80 p-0.5 sm:h-9"
       >
         {QUICK_QUOTES.map((q) => {
           const active = quote.trim().toUpperCase() === q;
@@ -47,9 +47,10 @@ export function DeskHeaderActions({
             <button
               key={q}
               type="button"
+              aria-pressed={active}
               disabled={running}
               onClick={() => onSelectQuote(q)}
-              className={`min-h-7 cursor-pointer rounded-full px-3 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+              className={`min-h-8 cursor-pointer rounded-full px-3 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-7 ${
                 active
                   ? "bg-primary text-white shadow-sm"
                   : "text-muted-foreground hover:text-foreground"

@@ -5,8 +5,6 @@ import {
   AlertCircle,
   ArrowUpDown,
   Bell,
-  ChevronDown,
-  ChevronUp,
   Gem,
   Layers,
   Play,
@@ -21,6 +19,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiNotice } from "@/components/api-notice";
 import { useAppPreferences } from "@/components/app-preferences";
+import { CoinLogo } from "@/components/coin-logo";
+import { TradingDisclaimer } from "@/components/trading-disclaimer";
+import { Modal } from "@/components/ui/modal";
 import {
   Badge,
   Button,
@@ -28,8 +29,18 @@ import {
   DeskSkeleton,
   EmptyState,
   PageHeader,
+  type BadgeTone,
 } from "@/components/ui/primitives";
-import { formatCompactUsd, formatPct, formatUsd, formatUtc, pctToneClass } from "@/lib/format";
+import {
+  formatCompactUsd,
+  formatGroupedDigits,
+  formatGroupedInteger,
+  formatPct,
+  formatUsd,
+  formatUtc,
+  parseGroupedDigits,
+  pctToneClass,
+} from "@/lib/format";
 import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import {
   addToHiddenGemWatchlist,
@@ -75,10 +86,59 @@ type SortMetric = "score" | "return_24h" | "return_7d" | "rs_btc_7d" | "market_c
 type ConfidenceFilter = "HIGH" | "MEDIUM" | "LOW" | "INSUFFICIENT" | "";
 
 const INPUT_CLASS =
-  "mt-1 min-h-10 w-full min-w-0 rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none";
+  "mt-1 min-h-10 w-full min-w-0 rounded-[10px] border border-border bg-input-bg px-3 py-2 font-mono text-base sm:text-xs text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none";
 
 const COMPACT_SELECT_CLASS =
-  "min-h-9 rounded-[8px] border border-border bg-input-bg px-2.5 py-1.5 font-mono text-[11px] text-foreground focus:border-primary focus:outline-none";
+  "min-h-9 rounded-[8px] border border-border bg-input-bg px-2.5 py-1.5 font-mono text-base sm:text-[11px] text-foreground focus:border-primary focus:outline-none";
+
+function parseProviderCmcId(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function decisionBandTone(band: string | null | undefined): BadgeTone {
+  const b = (band ?? "").toUpperCase();
+  if (b.includes("ACTION") || b.includes("HIGH") || b.includes("STRONG")) return "positive";
+  if (b.includes("WATCH") || b.includes("MONITOR")) return "brand";
+  if (b.includes("WAIT") || b.includes("HOLD") || b.includes("CAUTION")) return "warning";
+  if (b.includes("AVOID") || b.includes("REJECT")) return "destructive";
+  return "neutral";
+}
+
+function GroupedNumberField({
+  id,
+  label,
+  value,
+  onChange,
+  locale,
+  hint,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  locale: "en" | "id";
+  hint?: string;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="text-[11px] text-muted-foreground">
+        {label}
+      </label>
+      <input
+        id={id}
+        inputMode="numeric"
+        autoComplete="off"
+        spellCheck={false}
+        value={formatGroupedDigits(value, locale)}
+        onChange={(event) => onChange(parseGroupedDigits(event.target.value))}
+        className={INPUT_CLASS}
+      />
+      {hint ? <p className="mt-1 font-mono text-[10px] text-subtle-foreground">{hint}</p> : null}
+    </div>
+  );
+}
 
 function optionalFloat(raw: string): number | null {
   const trimmed = raw.trim();
@@ -125,6 +185,7 @@ export function HiddenGemsDesk() {
   const cachedWorkspace = useDeskCache<HiddenGemsWorkspaceCache>("hidden-gems:workspace");
   const [activeTab, setActiveTab] = useState<DeskTab>("feed");
   const [showBuilder, setShowBuilder] = useState(false);
+  const [showFeedFilters, setShowFeedFilters] = useState(false);
 
   // Scan configuration state
   const [scanTrack, setScanTrack] = useState<ScanTrackInput>("BOTH");
@@ -155,6 +216,7 @@ export function HiddenGemsDesk() {
   // Server state
   const [initialLoading, setInitialLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [filtering, setFiltering] = useState(false);
   const [submittingScan, setSubmittingScan] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [savingPreset, setSavingPreset] = useState(false);
@@ -185,6 +247,17 @@ export function HiddenGemsDesk() {
 
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bootstrapDone = useRef(false);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const filterSeqRef = useRef(0);
+  const rejectionsRunLoadedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const filterStateRef = useRef({
     runScope,
     filterTrack,
@@ -238,38 +311,42 @@ export function HiddenGemsDesk() {
     return map;
   }, [watchlist]);
 
+  const cmcIdByAsset = useMemo(() => {
+    const map = new Map<string, number | null>();
+    for (const c of candidates) {
+      if (!map.has(c.asset_id)) {
+        map.set(c.asset_id, parseProviderCmcId(c.canonical_provider_id));
+      }
+    }
+    return map;
+  }, [candidates]);
+
   const fetchFilteredCandidatesOnly = useCallback(
     async (scansSource: ScanRunSummary[]) => {
+      const reqSeq = ++filterSeqRef.current;
       const targetRunId =
         runScope === "all"
           ? undefined
           : runScope === "latest_completed"
             ? (pickDefaultScanRunId(scansSource) ?? undefined)
             : runScope;
-      const detailRunId = targetRunId ?? scansSource[0]?.id;
-      const [candidatesRes, scanDetailRes] = await Promise.all([
-        fetchHiddenGemCandidates({
-          track: filterTrack,
-          horizon: filterHorizon,
-          min_score: optionalFloat(filterMinScore),
-          confidence: filterConfidence,
-          eligibility: filterEligibility || undefined,
-          run_id: targetRunId,
-          limit: 120,
-        }),
-        detailRunId && scansSource.find((s) => s.id === detailRunId)?.status !== "QUEUED"
-          ? fetchHiddenGemScanDetail(detailRunId)
-          : Promise.resolve(null),
-      ]);
+
+      setFiltering(true);
+      const candidatesRes = await fetchHiddenGemCandidates({
+        track: filterTrack,
+        horizon: filterHorizon,
+        min_score: optionalFloat(filterMinScore),
+        confidence: filterConfidence,
+        eligibility: filterEligibility || undefined,
+        run_id: targetRunId,
+        limit: 120,
+      });
+      if (!mountedRef.current || filterSeqRef.current !== reqSeq) return;
+      setFiltering(false);
       if (candidatesRes.ok) {
         setCandidates(candidatesRes.data);
       } else {
         setNotice({ status: candidatesRes.status, message: candidatesRes.message });
-      }
-      if (scanDetailRes && scanDetailRes.ok) {
-        setRejections(scanDetailRes.data.rejections);
-      } else {
-        setRejections([]);
       }
     },
     [
@@ -284,26 +361,42 @@ export function HiddenGemsDesk() {
 
   const loadWorkspaceData = useCallback(async () => {
     const filters = filterStateRef.current;
+    const reqSeq = ++loadSeqRef.current;
+    rejectionsRunLoadedRef.current = null;
     try {
       const minScoreVal = optionalFloat(filters.filterMinScore);
-      const [scansRes, configsRes, watchlistRes, alertsRes, qualityRes] = await Promise.all([
-        fetchHiddenGemScans(20),
-        fetchHiddenGemConfigs(),
-        fetchHiddenGemWatchlist(),
-        fetchHiddenGemAlerts(40),
-        fetchHiddenGemQualityStats(),
-      ]);
+
+      // Fire auxiliary slices immediately and independently so they populate as they settle
+      const configsPromise = fetchHiddenGemConfigs().then((res) => {
+        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setConfigs(res.data);
+        return res;
+      });
+      const watchlistPromise = fetchHiddenGemWatchlist().then((res) => {
+        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setWatchlist(res.data);
+        return res;
+      });
+      const alertsPromise = fetchHiddenGemAlerts(40).then((res) => {
+        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setAlerts(res.data);
+        return res;
+      });
+      const qualityPromise = fetchHiddenGemQualityStats().then((res) => {
+        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) {
+          setQualityStats(res.data);
+        }
+        return res;
+      });
+
+      // Resolve scans first so candidate loading starts immediately without waiting on alerts/quality/configs
+      const scansRes = await fetchHiddenGemScans(20);
+      if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
 
       if (!scansRes.ok) {
         setNotice({ status: scansRes.status, message: scansRes.message });
+        await Promise.all([configsPromise, watchlistPromise, alertsPromise, qualityPromise]);
         return;
       }
 
       setScans(scansRes.data);
-      if (configsRes.ok) setConfigs(configsRes.data);
-      if (watchlistRes.ok) setWatchlist(watchlistRes.data);
-      if (alertsRes.ok) setAlerts(alertsRes.data);
-      if (qualityRes.ok) setQualityStats(qualityRes.data);
 
       const targetRunId =
         filters.runScope === "all"
@@ -312,21 +405,28 @@ export function HiddenGemsDesk() {
             ? (pickDefaultScanRunId(scansRes.data) ?? undefined)
             : filters.runScope;
 
-      const detailRunId = targetRunId ?? scansRes.data[0]?.id;
-      const [candidatesRes, scanDetailRes] = await Promise.all([
-        fetchHiddenGemCandidates({
-          track: filters.filterTrack,
-          horizon: filters.filterHorizon,
-          min_score: minScoreVal,
-          confidence: filters.filterConfidence,
-          eligibility: filters.filterEligibility || undefined,
-          run_id: targetRunId,
-          limit: 120,
-        }),
-        detailRunId && scansRes.data.find((s) => s.id === detailRunId)?.status !== "QUEUED"
-          ? fetchHiddenGemScanDetail(detailRunId)
-          : Promise.resolve(null),
+      const candidatesRes = await fetchHiddenGemCandidates({
+        track: filters.filterTrack,
+        horizon: filters.filterHorizon,
+        min_score: minScoreVal,
+        confidence: filters.filterConfidence,
+        eligibility: filters.filterEligibility || undefined,
+        run_id: targetRunId,
+        limit: 120,
+      });
+      if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
+
+      const nextCandidates = candidatesRes.ok ? candidatesRes.data : [];
+      if (candidatesRes.ok) setCandidates(nextCandidates);
+      setInitialLoading(false);
+
+      const [configsRes, watchlistRes, alertsRes, qualityRes] = await Promise.all([
+        configsPromise,
+        watchlistPromise,
+        alertsPromise,
+        qualityPromise,
       ]);
+      if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
 
       const firstError = [
         configsRes,
@@ -342,11 +442,6 @@ export function HiddenGemsDesk() {
         setNotice(null);
       }
 
-      const nextCandidates = candidatesRes.ok ? candidatesRes.data : [];
-      const nextRejections = scanDetailRes && scanDetailRes.ok ? scanDetailRes.data.rejections : [];
-      if (candidatesRes.ok) setCandidates(nextCandidates);
-      setRejections(nextRejections);
-
       writeDeskCache("hidden-gems:workspace", {
         scans: scansRes.data,
         configs: configsRes.ok ? configsRes.data : [],
@@ -354,12 +449,14 @@ export function HiddenGemsDesk() {
         alerts: alertsRes.ok ? alertsRes.data : [],
         qualityStats: qualityRes.ok ? qualityRes.data : [],
         candidates: nextCandidates,
-        rejections: nextRejections,
+        rejections: [],
       });
     } finally {
       bootstrapDone.current = true;
-      setInitialLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current && loadSeqRef.current === reqSeq) {
+        setInitialLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -375,6 +472,38 @@ export function HiddenGemsDesk() {
     // Only re-fetch candidates when filter state changes (never re-fetch configs/alerts/quality).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchFilteredCandidatesOnly]);
+
+  // Lazy-load hard-gate rejections only when inspecting the Runs & Rejections tab
+  useEffect(() => {
+    if (activeTab !== "rejections") return;
+    const detailRunId = resolvedRunId ?? scans[0]?.id;
+    const targetScan = detailRunId ? scans.find((s) => s.id === detailRunId) : null;
+    let cancelled = false;
+    if (!detailRunId || targetScan?.status === "QUEUED") {
+      rejectionsRunLoadedRef.current = null;
+      void Promise.resolve().then(() => {
+        if (!cancelled && mountedRef.current) {
+          setRejections([]);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (rejectionsRunLoadedRef.current === detailRunId) return;
+    void fetchHiddenGemScanDetail(detailRunId).then((res) => {
+      if (cancelled || !mountedRef.current) return;
+      rejectionsRunLoadedRef.current = detailRunId;
+      if (res.ok) {
+        setRejections(res.data.rejections);
+      } else {
+        setRejections([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, resolvedRunId, scans]);
 
   useEffect(() => {
     if (!activeScan) return;
@@ -433,6 +562,7 @@ export function HiddenGemsDesk() {
       setNotice({ status: res.status, message: res.message });
       return;
     }
+    setShowBuilder(false);
     setRunScope("latest_completed");
     await loadWorkspaceData();
   }
@@ -644,8 +774,15 @@ export function HiddenGemsDesk() {
     : 0;
   const watchPct = inspectedScan ? Math.min(100 - eligiblePct, (watchCount / funnelTotal) * 100) : 0;
 
+  const activeQuantFilterCount =
+    (filterTrack ? 1 : 0) +
+    (filterHorizon ? 1 : 0) +
+    (filterConfidence ? 1 : 0) +
+    (filterEligibility ? 1 : 0) +
+    (filterMinScore.trim() ? 1 : 0);
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title="Hidden Gem Discovery"
         description={
@@ -658,15 +795,12 @@ export function HiddenGemsDesk() {
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => setShowBuilder((prev) => !prev)}
+              aria-haspopup="dialog"
+              aria-expanded={showBuilder}
+              onClick={() => setShowBuilder(true)}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               {locale === "id" ? "Parameter Scan" : "Scan Parameters"}
-              {showBuilder ? (
-                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
             </Button>
             <Button
               size="sm"
@@ -702,6 +836,12 @@ export function HiddenGemsDesk() {
         }
       />
 
+      {refreshing || filtering ? (
+        <div aria-hidden="true" className="h-0.5 w-full overflow-hidden rounded-full bg-muted">
+          <div className="ct-progress-bar h-full w-2/5 rounded-full bg-primary" />
+        </div>
+      ) : null}
+
       {notice ? (
         <ApiNotice
           status={notice.status}
@@ -711,8 +851,8 @@ export function HiddenGemsDesk() {
       ) : null}
 
       {/* Institutional 4-Card Telemetry Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4 flex flex-col justify-between gap-2">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <Card className="flex min-w-0 flex-col justify-between gap-2 p-3 sm:p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
               {locale === "id" ? "Status Scan Terbaru" : "Latest Scan Run"}
@@ -735,7 +875,13 @@ export function HiddenGemsDesk() {
               <Badge tone="neutral">IDLE</Badge>
             )}
             <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              {latestScan ? `${latestScan.universe_scanned} scanned` : "No runs"}
+              {latestScan
+                ? locale === "id"
+                  ? `${formatGroupedInteger(latestScan.universe_scanned, locale)} discan`
+                  : `${formatGroupedInteger(latestScan.universe_scanned, locale)} scanned`
+                : locale === "id"
+                  ? "Belum ada scan"
+                  : "No runs"}
             </span>
           </div>
           {latestScan?.error_summary ? (
@@ -749,7 +895,7 @@ export function HiddenGemsDesk() {
           )}
         </Card>
 
-        <Card className="p-4 flex flex-col justify-between gap-2">
+        <Card className="flex min-w-0 flex-col justify-between gap-2 p-3 sm:p-4">
           <p className="text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
             {locale === "id" ? "Tier & Rezim Pasar" : "Capability & Regime"}
           </p>
@@ -762,7 +908,7 @@ export function HiddenGemsDesk() {
           </p>
         </Card>
 
-        <Card className="p-4 flex flex-col justify-between gap-2">
+        <Card className="flex min-w-0 flex-col justify-between gap-2 p-3 sm:p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
               {locale === "id" ? "Funnel Seleksi" : "Screening Yield"}
@@ -787,7 +933,7 @@ export function HiddenGemsDesk() {
           </div>
         </Card>
 
-        <Card className="p-4 flex flex-col justify-between gap-2">
+        <Card className="flex min-w-0 flex-col justify-between gap-2 p-3 sm:p-4">
           <p className="text-[11px] font-medium uppercase tracking-wider text-subtle-foreground">
             {locale === "id" ? "Kredit & Track Record" : "Credits & Outcome Hit Rate"}
           </p>
@@ -821,46 +967,43 @@ export function HiddenGemsDesk() {
         />
       ) : null}
 
-      {/* Collapsible Scan Builder */}
-      {showBuilder ? (
-        <Card elevated className="p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                {locale === "id" ? "Parameter Discovery Scan" : "Discovery Scan Parameters"}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {locale === "id"
-                  ? "Atur jalur riset, horizon perdagangan, dan batas penyaring likuiditas/anti-chase."
-                  : "Configure discovery track, trading horizon, universe limit, and hard-gate overrides."}
-              </p>
+      <Modal
+        open={showBuilder}
+        onClose={() => setShowBuilder(false)}
+        title={locale === "id" ? "Parameter Discovery Scan" : "Discovery Scan Parameters"}
+        description={
+          locale === "id"
+            ? "Atur jalur riset, horizon, dan batas likuiditas. Angka besar memakai pemisah ribuan."
+            : "Set discovery track, horizon, and liquidity gates. Large numbers use thousand separators."
+        }
+        maxWidthClass="max-w-3xl"
+      >
+        <div className="space-y-4">
+          {configs.length > 0 ? (
+            <div className="max-w-xs">
+              <label htmlFor="hg-preset-select" className="text-[11px] text-muted-foreground">
+                {locale === "id" ? "Preset Tersimpan" : "Load Saved Preset"}
+              </label>
+              <select
+                id="hg-preset-select"
+                value={selectedConfigId}
+                onChange={(e) => applyConfigPreset(e.target.value)}
+                className={INPUT_CLASS}
+              >
+                <option value="">{locale === "id" ? "Pengaturan kustom" : "Custom settings"}</option>
+                {configs.map((cfg) => (
+                  <option key={cfg.id} value={cfg.id}>
+                    {cfg.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            {configs.length > 0 ? (
-              <div className="w-full sm:w-56">
-                <label htmlFor="hg-preset-select" className="text-[11px] text-muted-foreground">
-                  {locale === "id" ? "Preset Tersimpan" : "Load Saved Preset"}
-                </label>
-                <select
-                  id="hg-preset-select"
-                  value={selectedConfigId}
-                  onChange={(e) => applyConfigPreset(e.target.value)}
-                  className={INPUT_CLASS}
-                >
-                  <option value="">Custom settings</option>
-                  {configs.map((cfg) => (
-                    <option key={cfg.id} value={cfg.id}>
-                      {cfg.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-          </div>
+          ) : null}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor="hg-track" className="text-[11px] text-muted-foreground">
-                Track
+                {locale === "id" ? "Jalur" : "Track"}
               </label>
               <select
                 id="hg-track"
@@ -888,69 +1031,44 @@ export function HiddenGemsDesk() {
                 <option value="SWING">SWING (2–8w)</option>
               </select>
             </div>
-            <div>
-              <label htmlFor="hg-universe" className="text-[11px] text-muted-foreground">
-                Universe Limit (50–1000)
-              </label>
-              <input
-                id="hg-universe"
-                type="number"
-                min={50}
-                max={1000}
-                value={universeLimit}
-                onChange={(e) => setUniverseLimit(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label htmlFor="hg-min-age" className="text-[11px] text-muted-foreground">
-                Min Listing Age (days)
-              </label>
-              <input
-                id="hg-min-age"
-                type="number"
-                min={0}
-                value={minListingDays}
-                onChange={(e) => setMinListingDays(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label htmlFor="hg-min-cap" className="text-[11px] text-muted-foreground">
-                Min Market Cap (USD)
-              </label>
-              <input
-                id="hg-min-cap"
-                type="number"
-                value={minCap}
-                onChange={(e) => setMinCap(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label htmlFor="hg-max-cap" className="text-[11px] text-muted-foreground">
-                Max Market Cap (USD)
-              </label>
-              <input
-                id="hg-max-cap"
-                type="number"
-                value={maxCap}
-                onChange={(e) => setMaxCap(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label htmlFor="hg-min-vol" className="text-[11px] text-muted-foreground">
-                Min 24h Volume (USD)
-              </label>
-              <input
-                id="hg-min-vol"
-                type="number"
-                value={minVol}
-                onChange={(e) => setMinVol(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
+            <GroupedNumberField
+              id="hg-universe"
+              locale={locale}
+              label={locale === "id" ? "Batas universe (50–1.000)" : "Universe Limit (50–1,000)"}
+              value={universeLimit}
+              onChange={setUniverseLimit}
+            />
+            <GroupedNumberField
+              id="hg-min-age"
+              locale={locale}
+              label={locale === "id" ? "Usia listing minimum (hari)" : "Min Listing Age (days)"}
+              value={minListingDays}
+              onChange={setMinListingDays}
+            />
+            <GroupedNumberField
+              id="hg-min-cap"
+              locale={locale}
+              label={locale === "id" ? "Market cap minimum (USD)" : "Min Market Cap (USD)"}
+              value={minCap}
+              onChange={setMinCap}
+              hint={optionalFloat(minCap) !== null ? formatCompactUsd(optionalFloat(minCap)) : undefined}
+            />
+            <GroupedNumberField
+              id="hg-max-cap"
+              locale={locale}
+              label={locale === "id" ? "Market cap maksimum (USD)" : "Max Market Cap (USD)"}
+              value={maxCap}
+              onChange={setMaxCap}
+              hint={optionalFloat(maxCap) !== null ? formatCompactUsd(optionalFloat(maxCap)) : undefined}
+            />
+            <GroupedNumberField
+              id="hg-min-vol"
+              locale={locale}
+              label={locale === "id" ? "Volume 24j minimum (USD)" : "Min 24h Volume (USD)"}
+              value={minVol}
+              onChange={setMinVol}
+              hint={optionalFloat(minVol) !== null ? formatCompactUsd(optionalFloat(minVol)) : undefined}
+            />
             <div>
               <label htmlFor="hg-min-ratio" className="text-[11px] text-muted-foreground">
                 Min Vol / MCap
@@ -964,30 +1082,20 @@ export function HiddenGemsDesk() {
                 className={INPUT_CLASS}
               />
             </div>
-            <div>
-              <label htmlFor="hg-max-24h" className="text-[11px] text-muted-foreground">
-                Early Anti-Chase 24h (%)
-              </label>
-              <input
-                id="hg-max-24h"
-                type="number"
-                value={maxEarly24h}
-                onChange={(e) => setMaxEarly24h(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
-            <div>
-              <label htmlFor="hg-max-7d" className="text-[11px] text-muted-foreground">
-                Early Anti-Chase 7d (%)
-              </label>
-              <input
-                id="hg-max-7d"
-                type="number"
-                value={maxEarly7d}
-                onChange={(e) => setMaxEarly7d(e.target.value)}
-                className={INPUT_CLASS}
-              />
-            </div>
+            <GroupedNumberField
+              id="hg-max-24h"
+              locale={locale}
+              label={locale === "id" ? "Anti-chase Early 24j (%)" : "Early Anti-Chase 24h (%)"}
+              value={maxEarly24h}
+              onChange={setMaxEarly24h}
+            />
+            <GroupedNumberField
+              id="hg-max-7d"
+              locale={locale}
+              label={locale === "id" ? "Anti-chase Early 7h (%)" : "Early Anti-Chase 7d (%)"}
+              value={maxEarly7d}
+              onChange={setMaxEarly7d}
+            />
             <div>
               <label htmlFor="hg-sched-freq" className="text-[11px] text-muted-foreground">
                 {locale === "id" ? "Jadwal Auto-Rescan" : "Auto-Rescan Schedule"}
@@ -998,21 +1106,21 @@ export function HiddenGemsDesk() {
                 onChange={(e) => setScheduleMinutes(e.target.value)}
                 className={INPUT_CLASS}
               >
-                <option value="0">{locale === "id" ? "Manual Saja" : "Manual Only"}</option>
-                <option value="360">Every 6 hours</option>
-                <option value="720">Every 12 hours</option>
-                <option value="1440">Daily (24h)</option>
+                <option value="0">{locale === "id" ? "Manual saja" : "Manual only"}</option>
+                <option value="360">{locale === "id" ? "Setiap 6 jam" : "Every 6 hours"}</option>
+                <option value="720">{locale === "id" ? "Setiap 12 jam" : "Every 12 hours"}</option>
+                <option value="1440">{locale === "id" ? "Harian (24j)" : "Daily (24h)"}</option>
               </select>
             </div>
             <div className="sm:col-span-2 flex items-end gap-2">
               <div className="flex-1">
                 <label htmlFor="hg-preset-name" className="text-[11px] text-muted-foreground">
-                  {locale === "id" ? "Simpan sebagai Preset Baru" : "Save as Preset"}
+                  {locale === "id" ? "Simpan sebagai preset" : "Save as preset"}
                 </label>
                 <input
                   id="hg-preset-name"
                   type="text"
-                  placeholder="e.g. Early Mid-Cap Swing"
+                  placeholder={locale === "id" ? "mis. Early Mid-Cap Swing" : "e.g. Early Mid-Cap Swing"}
                   value={presetName}
                   onChange={(e) => setPresetName(e.target.value)}
                   className={INPUT_CLASS}
@@ -1029,14 +1137,30 @@ export function HiddenGemsDesk() {
               </Button>
             </div>
           </div>
-        </Card>
-      ) : null}
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            <Button size="sm" variant="secondary" onClick={() => setShowBuilder(false)}>
+              {locale === "id" ? "Tutup" : "Close"}
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={submittingScan}
+              disabled={Boolean(activeScan)}
+              onClick={() => void handleRunScan()}
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              {locale === "id" ? "Jalankan Scan" : "Run Discovery Scan"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Navigation Tabs */}
       <div
         role="tablist"
         aria-label="Hidden Gems workspace sections"
-        className="flex flex-wrap gap-2 border-b border-border pb-3"
+        className="flex gap-2 overflow-x-auto border-b border-border pb-3 sm:flex-wrap"
       >
         {(
           [
@@ -1080,7 +1204,7 @@ export function HiddenGemsDesk() {
               role="tab"
               aria-selected={selected}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-[10px] border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-[10px] border px-3.5 py-2 text-xs font-semibold transition-colors ${
                 selected
                   ? "border-primary/45 bg-primary/12 text-foreground"
                   : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1157,7 +1281,7 @@ export function HiddenGemsDesk() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex-1 sm:w-52 sm:flex-none">
+                <div className="relative min-w-[160px] flex-1 sm:w-52 sm:flex-none">
                   <Search
                     className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
                     aria-hidden="true"
@@ -1168,7 +1292,7 @@ export function HiddenGemsDesk() {
                     placeholder={locale === "id" ? "Cari ticker / nama..." : "Filter symbol / name..."}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="min-h-9 w-full rounded-[8px] border border-border bg-input-bg pl-8 pr-2.5 font-mono text-[11px] text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none"
+                    className="min-h-9 w-full rounded-[8px] border border-border bg-input-bg pl-8 pr-2.5 font-mono text-base text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none sm:text-[11px]"
                   />
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1186,6 +1310,22 @@ export function HiddenGemsDesk() {
                     <option value="market_cap">Market Cap ↑</option>
                   </select>
                 </div>
+                <button
+                  type="button"
+                  aria-expanded={showFeedFilters}
+                  onClick={() => setShowFeedFilters((v) => !v)}
+                  className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 text-xs font-medium transition-colors sm:hidden ${
+                    showFeedFilters || activeQuantFilterCount > 0
+                      ? "border-primary/45 bg-primary/12 text-link"
+                      : "border-border bg-card text-muted-foreground"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {locale === "id" ? "Filter" : "Filters"}
+                    {activeQuantFilterCount > 0 ? ` (${activeQuantFilterCount})` : ""}
+                  </span>
+                </button>
                 {hasActiveFilters ? (
                   <button
                     type="button"
@@ -1199,8 +1339,12 @@ export function HiddenGemsDesk() {
               </div>
             </div>
 
-            {/* Toolbar Row 2: Quantitative Filters */}
-            <div className="grid grid-cols-2 gap-2.5 border-t border-border pt-3 sm:grid-cols-3 lg:grid-cols-5">
+            {/* Toolbar Row 2: Quantitative Filters (collapsible on mobile, always visible on sm+) */}
+            <div
+              className={`${
+                showFeedFilters ? "grid" : "hidden"
+              } grid-cols-2 gap-2.5 border-t border-border pt-3 sm:grid sm:grid-cols-3 lg:grid-cols-5`}
+            >
               <div>
                 <label htmlFor="f-track" className="text-[11px] text-muted-foreground">
                   Track
@@ -1320,12 +1464,12 @@ export function HiddenGemsDesk() {
           ) : (
             <>
               {/* Desktop Institutional Table */}
-              <Card className="hidden overflow-hidden md:block">
-                <div className="overflow-x-auto">
+              <Card className="hidden md:block">
+                <div className="overflow-x-auto rounded-[14px]">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-border bg-card-elevated font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                       <tr>
-                        <th className="px-4 py-3">Asset</th>
+                        <th className="sticky left-0 z-10 bg-card-elevated px-4 py-3">Asset</th>
                         <th className="px-3 py-3">Track / Horizon</th>
                         <th className="px-3 py-3 text-right">Score</th>
                         <th className="px-3 py-3">Confidence</th>
@@ -1339,20 +1483,29 @@ export function HiddenGemsDesk() {
                     <tbody className="divide-y divide-border">
                       {displayedRows.map(({ primary: cand, variants }) => {
                         const isWatched = watchlistByAsset.has(cand.asset_id);
+                        const cmcId = parseProviderCmcId(cand.canonical_provider_id);
                         return (
                           <tr
                             key={cand.id}
                             className="transition-colors hover:bg-muted/45"
                           >
-                            <td className="px-4 py-3">
+                            <td className="sticky left-0 z-10 bg-card px-4 py-3">
                               <button
                                 type="button"
                                 onClick={() => void handleInspectCandidate(cand.id, variants)}
-                                className="cursor-pointer text-left font-semibold text-foreground hover:text-link"
+                                className="inline-flex cursor-pointer items-center gap-2.5 text-left font-semibold text-foreground hover:text-link"
                               >
-                                {cand.symbol}
-                                <span className="ml-1.5 font-normal text-muted-foreground">
-                                  {cand.name}
+                                <CoinLogo
+                                  cmcId={cmcId}
+                                  symbol={cand.symbol}
+                                  name={cand.name}
+                                  size="sm"
+                                />
+                                <span>
+                                  {cand.symbol}
+                                  <span className="ml-1.5 font-normal text-muted-foreground">
+                                    {cand.name}
+                                  </span>
                                 </span>
                               </button>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-subtle-foreground">
@@ -1399,9 +1552,16 @@ export function HiddenGemsDesk() {
                               </Badge>
                             </td>
                             <td className="px-3 py-3">
-                              <Badge tone={eligibilityBadgeTone(cand.eligibility_status)}>
-                                {cand.eligibility_status}
-                              </Badge>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Badge tone={eligibilityBadgeTone(cand.eligibility_status)}>
+                                  {cand.eligibility_status}
+                                </Badge>
+                                {cand.decision_band ? (
+                                  <Badge tone={decisionBandTone(cand.decision_band)}>
+                                    {cand.decision_band}
+                                  </Badge>
+                                ) : null}
+                              </div>
                             </td>
                             <td className="px-3 py-3 text-right font-mono tabular-nums text-foreground">
                               <span className="block">{formatUsd(cand.price)}</span>
@@ -1428,19 +1588,23 @@ export function HiddenGemsDesk() {
                               <div className="inline-flex items-center gap-1.5">
                                 <button
                                   type="button"
+                                  aria-pressed={isWatched}
                                   aria-label={
                                     isWatched
                                       ? `Remove ${cand.symbol} from watchlist`
                                       : `Watch ${cand.symbol}`
                                   }
                                   onClick={() => void handleToggleWatchlist(cand)}
-                                  className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border transition-colors ${
+                                  className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[8px] border transition-colors sm:h-8 sm:w-8 ${
                                     isWatched
                                       ? "border-primary/45 bg-primary/15 text-link"
                                       : "border-border bg-card text-muted-foreground hover:bg-muted"
                                   }`}
                                 >
-                                  <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <Star
+                                    className={`h-3.5 w-3.5 ${isWatched ? "fill-current" : ""}`}
+                                    aria-hidden="true"
+                                  />
                                 </button>
                                 <Button
                                   size="sm"
@@ -1463,24 +1627,33 @@ export function HiddenGemsDesk() {
               <div className="space-y-3 md:hidden">
                 {displayedRows.map(({ primary: cand, variants }) => {
                   const isWatched = watchlistByAsset.has(cand.asset_id);
+                  const cmcId = parseProviderCmcId(cand.canonical_provider_id);
                   return (
-                    <Card key={cand.id} className="p-4 space-y-3">
+                    <Card key={cand.id} className="space-y-3 p-3.5">
                       <div className="flex items-start justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => void handleInspectCandidate(cand.id, variants)}
-                          className="cursor-pointer text-left"
+                          className="flex min-w-0 cursor-pointer items-center gap-2.5 text-left"
                         >
-                          <p className="text-sm font-semibold text-foreground hover:text-link">
-                            {cand.symbol}{" "}
-                            <span className="font-normal text-muted-foreground">{cand.name}</span>
-                          </p>
-                          <p className="font-mono text-[11px] text-muted-foreground">
-                            {cand.discovery_track} · {cand.trading_horizon}
-                            {variants.length > 1 ? ` · +${variants.length - 1} tracks` : ""}
-                          </p>
+                          <CoinLogo
+                            cmcId={cmcId}
+                            symbol={cand.symbol}
+                            name={cand.name}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-foreground hover:text-link">
+                              {cand.symbol}{" "}
+                              <span className="font-normal text-muted-foreground">{cand.name}</span>
+                            </p>
+                            <p className="font-mono text-[11px] text-muted-foreground">
+                              {cand.discovery_track} · {cand.trading_horizon}
+                              {variants.length > 1 ? ` · +${variants.length - 1} tracks` : ""}
+                            </p>
+                          </div>
                         </button>
-                        <div className="text-right font-mono">
+                        <div className="shrink-0 text-right font-mono">
                           <span className="text-base font-semibold tabular-nums text-foreground">
                             {formatScore(cand.adjusted_score)}
                           </span>
@@ -1497,6 +1670,11 @@ export function HiddenGemsDesk() {
                         <Badge tone={confidenceBadgeTone(cand.confidence_level)}>
                           {cand.confidence_level}
                         </Badge>
+                        {cand.decision_band ? (
+                          <Badge tone={decisionBandTone(cand.decision_band)}>
+                            {cand.decision_band}
+                          </Badge>
+                        ) : null}
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4">
@@ -1572,10 +1750,18 @@ export function HiddenGemsDesk() {
               <Card key={item.id} className="p-4 flex flex-col justify-between gap-3">
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-foreground">
-                      {item.symbol ?? item.asset_id.slice(0, 8)}{" "}
-                      <span className="font-normal text-muted-foreground">{item.name ?? ""}</span>
-                    </p>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <CoinLogo
+                        cmcId={cmcIdByAsset.get(item.asset_id) ?? null}
+                        symbol={item.symbol ?? item.asset_id.slice(0, 4)}
+                        name={item.name}
+                        size="sm"
+                      />
+                      <p className="truncate text-sm font-semibold text-foreground">
+                        {item.symbol ?? item.asset_id.slice(0, 8)}{" "}
+                        <span className="font-normal text-muted-foreground">{item.name ?? ""}</span>
+                      </p>
+                    </div>
                     <Badge tone="brand">{item.watch_status}</Badge>
                   </div>
                   {item.user_note ? (
@@ -1842,6 +2028,8 @@ export function HiddenGemsDesk() {
           </Card>
         </div>
       ) : null}
+
+      <TradingDisclaimer variant="contextual" context="hidden_gems" simple />
 
       <HiddenGemDetailModal
         open={modalOpen}

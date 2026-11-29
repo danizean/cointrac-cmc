@@ -1,11 +1,11 @@
 "use client";
 
 import { Activity, Play } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { Button, PageHeader } from "@/components/ui/primitives";
 import { runIntelligenceTool } from "@/lib/api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { readDeskCache, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import type { EvidenceEnvelope } from "@/lib/types";
 import { NAV_LABELS, workspaceCopy } from "@/lib/workspace-copy";
 import { DeskHeaderActions, DeskResultArea, type DeskError } from "./desk-chrome";
@@ -55,6 +55,10 @@ interface AnomaliesCachedPayload {
   envelopes: EvidenceEnvelope[];
 }
 
+function cacheKeyForAnomalies(quote: string, universe: number): string {
+  return `anomalies:${quote.trim().toUpperCase() || "USD"}:${universe}`;
+}
+
 export function AnomaliesDesk() {
   const { locale } = useAppPreferences();
   const copy = workspaceCopy(locale);
@@ -66,6 +70,16 @@ export function AnomaliesDesk() {
   const [error, setError] = useState<DeskError | null>(null);
   const [liveEnvelopes, setLiveEnvelopes] = useState<EvidenceEnvelope[] | null>(null);
   const [liveCachedAt, setLiveCachedAt] = useState<number | null>(null);
+  const initialized = useRef(false);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const quote = quoteOverride ?? cached?.value.quote ?? "USD";
   const universe = universeOverride ?? cached?.value.universe ?? 150;
@@ -76,12 +90,14 @@ export function AnomaliesDesk() {
     async (overrides?: { quote?: string; universe?: number }) => {
       const nextQuote = (overrides?.quote ?? quote).trim().toUpperCase() || "USD";
       const nextUniverse = overrides?.universe ?? universe;
+      const reqSeq = ++requestSeqRef.current;
       setRunning(true);
       setError(null);
       const result = await runIntelligenceTool("detect_market_anomalies", {
         quote_currency: nextQuote,
         universe_size: nextUniverse,
       });
+      if (!mountedRef.current || requestSeqRef.current !== reqSeq) return;
       setRunning(false);
       if (!result.ok) {
         setError({
@@ -93,19 +109,48 @@ export function AnomaliesDesk() {
       }
 
       const next = [result.data];
-      setLiveEnvelopes(next);
-      const ts = writeDeskCache<AnomaliesCachedPayload>("anomalies:last", {
+      const payload: AnomaliesCachedPayload = {
         quote: nextQuote,
         universe: nextUniverse,
         envelopes: next,
-      });
+      };
+      setLiveEnvelopes(next);
+      const ts = writeDeskCache(cacheKeyForAnomalies(nextQuote, nextUniverse), payload);
+      writeDeskCache("anomalies:last", payload);
       setLiveCachedAt(ts);
     },
     [quote, universe],
   );
 
+  useEffect(() => {
+    if (initialized.current) return;
+    initialized.current = true;
+    if (readDeskCache<AnomaliesCachedPayload>("anomalies:last")?.value.envelopes.length) {
+      return;
+    }
+    void Promise.resolve().then(() => void run());
+  }, [run]);
+
+  function activateCachedOrRun(next: { quote?: string; universe?: number }) {
+    const resolvedQuote = (next.quote ?? quote).trim().toUpperCase() || "USD";
+    const resolvedUniverse = next.universe ?? universe;
+    const hit = readDeskCache<AnomaliesCachedPayload>(
+      cacheKeyForAnomalies(resolvedQuote, resolvedUniverse),
+    );
+    if (hit && hit.value.envelopes.length > 0) {
+      requestSeqRef.current += 1;
+      setRunning(false);
+      setError(null);
+      setLiveEnvelopes(hit.value.envelopes);
+      setLiveCachedAt(hit.cachedAt);
+      writeDeskCache("anomalies:last", hit.value);
+      return;
+    }
+    if (!running) void run(next);
+  }
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title={NAV_LABELS[locale].anomalies}
         description={copy.anomaliesBody}
@@ -115,47 +160,48 @@ export function AnomaliesDesk() {
             running={running}
             onSelectQuote={(nextQuote) => {
               setQuoteOverride(nextQuote);
-              if (!running) void run({ quote: nextQuote });
+              activateCachedOrRun({ quote: nextQuote });
             }}
             onRefresh={() => void run()}
           />
         }
       />
 
-      <div className="ct-surface-featured space-y-4 rounded-[16px] p-4 sm:p-5">
+      <div className="ct-surface-featured space-y-3.5 rounded-[16px] p-3.5 sm:space-y-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-subtle-foreground">
             {locale === "id" ? "Cakupan Pemindaian" : "Scan Scope"}
           </span>
-          <span className="font-mono text-[11px] text-subtle-foreground">
+          <span className="font-mono text-[10.5px] text-subtle-foreground sm:text-[11px]">
             {locale === "id"
-              ? "Deteksi: Lonjakan Volume · Anomali Harga · Divergensi BTC"
-              : "Detects: Volume Spikes · Price Outliers · BTC Divergences"}
+              ? "Lonjakan Volume · Outlier Harga · Divergensi BTC"
+              : "Volume Spikes · Price Outliers · BTC Divergences"}
           </span>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-4">
           {SCOPE_OPTIONS.map((opt) => {
             const active = universe === opt.size;
             return (
               <button
                 key={opt.size}
                 type="button"
+                aria-pressed={active}
                 disabled={running}
                 onClick={() => {
                   setUniverseOverride(opt.size);
-                  if (!running) void run({ universe: opt.size });
+                  activateCachedOrRun({ universe: opt.size });
                 }}
-                className={`cursor-pointer rounded-[12px] border p-3 text-left transition-all disabled:opacity-60 ${
+                className={`min-h-11 cursor-pointer rounded-[12px] border p-2.5 text-left transition-colors disabled:opacity-60 sm:p-3 ${
                   active
-                    ? "border-primary/55 bg-primary/12 shadow-[0_0_20px_-8px_rgba(6,182,212,0.45)]"
+                    ? "border-primary/55 bg-primary/12"
                     : "border-border bg-background/70 hover:border-border-strong hover:bg-card-elevated/60"
                 }`}
               >
                 <p className={`font-mono text-xs font-semibold ${active ? "text-link" : "text-foreground"}`}>
                   {locale === "id" ? opt.labelId : opt.labelEn}
                 </p>
-                <p className="mt-1 text-[11.5px] text-muted-foreground">
+                <p className="mt-1 text-[11px] leading-snug text-muted-foreground sm:text-[11.5px]">
                   {locale === "id" ? opt.hintId : opt.hintEn}
                 </p>
               </button>

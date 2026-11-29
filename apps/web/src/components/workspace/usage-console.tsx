@@ -11,7 +11,7 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import {
   BudgetStateBadge,
@@ -37,8 +37,12 @@ import {
   type CapabilitiesPayload,
   type UsagePayload,
 } from "@/lib/control-plane-api";
+import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
 type DateWindow = "7d" | "30d" | "all";
+
+const USAGE_CACHE_KEY = "control-plane:usage";
+const CAPABILITIES_CACHE_KEY = "control-plane:capabilities";
 
 function formatUtcTimestamp(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -88,10 +92,12 @@ export function UsageConsole() {
   const { locale } = useAppPreferences();
   const isId = locale === "id";
   const { pushToast } = useToast();
+  const cachedUsage = useDeskCache<UsagePayload>(USAGE_CACHE_KEY);
+  const cachedCaps = useDeskCache<CapabilitiesPayload>(CAPABILITIES_CACHE_KEY);
 
-  const [usage, setUsage] = useState<UsagePayload | null>(null);
-  const [capabilities, setCapabilities] = useState<CapabilitiesPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [liveUsage, setLiveUsage] = useState<UsagePayload | null>(null);
+  const [liveCaps, setLiveCaps] = useState<CapabilitiesPayload | null>(null);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [capLoading, setCapLoading] = useState(false);
   const [usageError, setUsageError] = useState<{ status: number; message: string } | null>(null);
@@ -99,15 +105,26 @@ export function UsageConsole() {
   const [windowFilter, setWindowFilter] = useState<DateWindow>("30d");
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
+  const mountedRef = useRef(true);
+  const usageSeqRef = useRef(0);
+  const capSeqRef = useRef(0);
+  const initializedRef = useRef(false);
+
+  const usage = liveUsage ?? cachedUsage?.value ?? null;
+  const capabilities = liveCaps ?? cachedCaps?.value ?? null;
+  const loading = !initialFetchDone && usage === null;
+
   const loadCapabilities = useCallback(async () => {
+    const seq = ++capSeqRef.current;
     setCapLoading(true);
     setCapError(null);
     const capRes = await fetchCapabilities();
+    if (!mountedRef.current || capSeqRef.current !== seq) return false;
     setCapLoading(false);
     if (capRes.ok) {
-      setCapabilities(capRes.data);
+      setLiveCaps(capRes.data);
+      writeDeskCache(CAPABILITIES_CACHE_KEY, capRes.data);
     } else {
-      setCapabilities(null);
       setCapError({ status: capRes.status, message: capRes.message });
     }
     return capRes.ok;
@@ -115,21 +132,22 @@ export function UsageConsole() {
 
   const loadUsage = useCallback(
     async (isManual: boolean) => {
+      const seq = ++usageSeqRef.current;
       if (isManual) setRefreshing(true);
-      else setLoading(true);
       setUsageError(null);
 
       const [usageRes, capOk] = await Promise.all([
         fetchUsage(),
         diagnosticsOpen ? loadCapabilities() : Promise.resolve(true),
       ]);
-      setLoading(false);
+      if (!mountedRef.current || usageSeqRef.current !== seq) return;
+      setInitialFetchDone(true);
       setRefreshing(false);
 
       if (usageRes.ok) {
-        setUsage(usageRes.data);
+        setLiveUsage(usageRes.data);
+        writeDeskCache(USAGE_CACHE_KEY, usageRes.data);
       } else {
-        setUsage(null);
         setUsageError({ status: usageRes.status, message: usageRes.message });
       }
 
@@ -153,20 +171,15 @@ export function UsageConsole() {
   );
 
   useEffect(() => {
-    let active = true;
-    void fetchUsage().then((usageRes) => {
-      if (!active) return;
-      setLoading(false);
-      if (usageRes.ok) {
-        setUsage(usageRes.data);
-      } else {
-        setUsageError({ status: usageRes.status, message: usageRes.message });
-      }
-    });
+    mountedRef.current = true;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void Promise.resolve().then(() => void loadUsage(false));
+    }
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [loadUsage]);
 
   const handleToggleDiagnostics = () => {
     const next = !diagnosticsOpen;
@@ -176,19 +189,19 @@ export function UsageConsole() {
     }
   };
 
-  const filteredDaily = useMemo(() => {
-    const rows = usage?.daily_usage ?? [];
-    if (windowFilter === "all") return rows;
-    const cutoff = daysAgoUtc(windowFilter === "7d" ? 7 : 30);
-    return rows.filter((row) => row.date_utc >= cutoff);
-  }, [usage, windowFilter]);
+  const dailyRows = usage?.daily_usage ?? [];
+  const filteredDaily =
+    windowFilter === "all"
+      ? dailyRows
+      : dailyRows.filter((row) => row.date_utc >= daysAgoUtc(windowFilter === "7d" ? 7 : 30));
 
-  const filteredRequests = useMemo(() => {
-    const rows = usage?.recent_requests ?? [];
-    if (windowFilter === "all") return rows;
-    const cutoff = daysAgoUtc(windowFilter === "7d" ? 7 : 30);
-    return rows.filter((row) => row.created_at.slice(0, 10) >= cutoff);
-  }, [usage, windowFilter]);
+  const requestRows = usage?.recent_requests ?? [];
+  const filteredRequests =
+    windowFilter === "all"
+      ? requestRows
+      : requestRows.filter(
+          (row) => row.created_at.slice(0, 10) >= daysAgoUtc(windowFilter === "7d" ? 7 : 30),
+        );
 
   const quota = usage?.tool_quota ?? null;
   const credits = usage?.cmc_credits ?? null;
@@ -235,14 +248,14 @@ export function UsageConsole() {
       {/* Executive 4-Card KPI Strip */}
       <section
         aria-label={isId ? "Ringkasan kuota dan kredit" : "Quota and credit overview"}
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4"
       >
         {/* KPI 1: Attributed CMC Credits */}
-        <Card className="ct-surface-featured flex flex-col justify-between gap-3 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Coins className="h-4 w-4 text-link" aria-hidden="true" />
-              <span>{isId ? "Kredit CMC Bulan Ini" : "CMC Credits This Month"}</span>
+        <Card className="ct-surface-featured flex flex-col justify-between gap-2.5 p-3.5 sm:gap-3 sm:p-5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground sm:gap-2 sm:text-xs">
+              <Coins className="h-3.5 w-3.5 shrink-0 text-link sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="truncate">{isId ? "Kredit CMC Bulan Ini" : "CMC Credits"}</span>
             </span>
             <InfoTip
               label="About CMC credits"
@@ -251,14 +264,14 @@ export function UsageConsole() {
           </div>
 
           {loading ? (
-            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-12 w-full sm:h-14" />
           ) : (
             <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+              <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                <p className="font-mono text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
                   {credits ? credits.credits_this_month.toLocaleString() : "—"}
                 </p>
-                <span className="font-mono text-[11px] text-subtle-foreground">
+                <span className="font-mono text-[10.5px] text-subtle-foreground sm:text-[11px]">
                   {credits?.billing_month_utc ?? "UTC"}
                 </span>
               </div>
@@ -277,17 +290,17 @@ export function UsageConsole() {
                       style={{ width: `${creditUtilizationPct}%` }}
                     />
                   </div>
-                  <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  <p className="font-mono text-[10.5px] tabular-nums text-muted-foreground sm:text-[11px]">
                     {credits?.remaining_credits !== null && credits?.remaining_credits !== undefined
                       ? `${credits.remaining_credits.toLocaleString()} / ${credits.monthly_allowance.toLocaleString()} ${isId ? "tersisa" : "left"}`
                       : `${creditUtilizationPct}% ${isId ? "terpakai" : "used"}`}
                   </p>
                 </div>
               ) : (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground sm:text-xs">
                   {isId
-                    ? "Mencakup panggilan API & Hidden Gem scan."
-                    : "Includes API tool calls & Hidden Gem scans."}
+                    ? "Mencakup panggilan API & scan."
+                    : "API calls & Hidden Gem scans."}
                 </p>
               )}
             </div>
@@ -295,11 +308,11 @@ export function UsageConsole() {
         </Card>
 
         {/* KPI 2: CoinTrac API Quota */}
-        <Card className="flex flex-col justify-between gap-3 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Activity className="h-4 w-4 text-link" aria-hidden="true" />
-              <span>{isId ? "Panggilan CoinTrac" : "CoinTrac API Calls"}</span>
+        <Card className="flex flex-col justify-between gap-2.5 p-3.5 sm:gap-3 sm:p-5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground sm:gap-2 sm:text-xs">
+              <Activity className="h-3.5 w-3.5 shrink-0 text-link sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="truncate">{isId ? "Panggilan API" : "CoinTrac Calls"}</span>
             </span>
             {loading ? (
               <StatusIndicator state="LOADING" />
@@ -309,27 +322,27 @@ export function UsageConsole() {
           </div>
 
           {loading ? (
-            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-12 w-full sm:h-14" />
           ) : (
-            <div className="space-y-1.5">
-              <div className="flex items-baseline gap-2">
-                <p className="font-mono text-2xl font-semibold tabular-nums text-foreground">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-baseline gap-1.5">
+                <p className="font-mono text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
                   {quota ? quota.calls_last_24h.toLocaleString() : "—"}
                 </p>
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="font-mono text-[11px] text-muted-foreground sm:text-xs">
                   24h · {quota ? `${quota.calls_last_30d.toLocaleString()} (30d)` : "—"}
                 </span>
               </div>
-              <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+              <p className="truncate font-mono text-[10.5px] tabular-nums text-muted-foreground sm:text-[11px]">
                 {quota
                   ? `MCP ${quota.calls_by_surface.mcp} · REST ${quota.calls_by_surface.rest} · UI ${quota.calls_by_surface.playground}`
                   : "—"}
               </p>
-              <p className="font-mono text-[11px] text-subtle-foreground">
+              <p className="truncate font-mono text-[10.5px] text-subtle-foreground sm:text-[11px]">
                 {quota
                   ? `${quota.rate_limit_per_min} req/${quota.window_seconds}s${
                       quota.daily_quota_limit !== null
-                        ? ` · ${quota.daily_quota_limit.toLocaleString()}/d cap`
+                        ? ` · ${quota.daily_quota_limit.toLocaleString()}/d`
                         : ""
                     }`
                   : "—"}
@@ -339,46 +352,46 @@ export function UsageConsole() {
         </Card>
 
         {/* KPI 3: Cache Efficiency & Latency */}
-        <Card className="flex flex-col justify-between gap-3 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Zap className="h-4 w-4 text-positive" aria-hidden="true" />
-              <span>{isId ? "Efisiensi Cache & Latensi Server" : "Cache Hit & Server Latency"}</span>
+        <Card className="flex flex-col justify-between gap-2.5 p-3.5 sm:gap-3 sm:p-5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground sm:gap-2 sm:text-xs">
+              <Zap className="h-3.5 w-3.5 shrink-0 text-positive sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="truncate">{isId ? "Cache & Latensi" : "Cache & Latency"}</span>
             </span>
           </div>
 
           {loading ? (
-            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-12 w-full sm:h-14" />
           ) : (
-            <div className="space-y-1.5">
-              <div className="flex items-baseline gap-2">
-                <p className="font-mono text-2xl font-semibold tabular-nums text-positive">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-baseline gap-1.5">
+                <p className="font-mono text-xl font-semibold tabular-nums text-positive sm:text-2xl">
                   {credits && credits.cache_hit_rate_pct !== null
                     ? `${credits.cache_hit_rate_pct}%`
                     : "—"}
                 </p>
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground sm:text-xs">
                   ·{" "}
                   {credits && credits.average_latency_ms !== null
                     ? formatLatency(Math.round(credits.average_latency_ms))
                     : "—"}
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground sm:text-xs">
                 {isId
-                  ? "Respon cache menghemat biaya & memakai 0 kredit CMC."
-                  : "Cache hits preserve upstream budget with 0 CMC credit cost."}
+                  ? "Hit cache memakai 0 kredit CMC."
+                  : "Cache hits spend 0 CMC credits."}
               </p>
             </div>
           )}
         </Card>
 
         {/* KPI 4: Upstream Governance & Deep Scan */}
-        <Card className="flex flex-col justify-between gap-3 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-              <Gauge className="h-4 w-4 text-link" aria-hidden="true" />
-              <span>{isId ? "Status Kapabilitas Sistem" : "System Capability Snapshot"}</span>
+        <Card className="flex flex-col justify-between gap-2.5 p-3.5 sm:gap-3 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold text-muted-foreground sm:gap-2 sm:text-xs">
+              <Gauge className="h-3.5 w-3.5 shrink-0 text-link sm:h-4 sm:w-4" aria-hidden="true" />
+              <span className="truncate">{isId ? "Status Sistem" : "Capability"}</span>
             </span>
             {loading ? (
               <StatusIndicator state="LOADING" />
@@ -388,10 +401,10 @@ export function UsageConsole() {
           </div>
 
           {loading ? (
-            <Skeleton className="h-14 w-full" />
+            <Skeleton className="h-12 w-full sm:h-14" />
           ) : (
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 {serverMode?.deep_scan_available === true ? (
                   <StatusIndicator state="CONNECTED" label="DEEP SCAN READY" />
                 ) : serverMode?.deep_scan_available === false ? (
@@ -401,7 +414,7 @@ export function UsageConsole() {
                 )}
                 <QuotaProfileBadge profile={serverMode?.effective_profile} />
               </div>
-              <p className="line-clamp-2 text-xs text-muted-foreground">
+              <p className="line-clamp-2 text-[11px] text-muted-foreground sm:text-xs">
                 {isId ? "Bukan data pasar live — " : "Not live market data — "}
                 {budget.description}
               </p>
@@ -481,16 +494,22 @@ export function UsageConsole() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-subtle-foreground">
-                      <th className="px-4 py-2.5">{isId ? "Tool / Scan" : "Tool / Scan"}</th>
-                      <th className="px-4 py-2.5 text-right">{isId ? "Jumlah" : "Runs"}</th>
-                      <th className="px-4 py-2.5 text-right">Cache</th>
-                      <th className="px-4 py-2.5 text-right">{isId ? "Kredit CMC" : "CMC credits"}</th>
+                      <th className="sticky left-0 z-10 bg-card px-4 py-2.5 whitespace-nowrap">
+                        Tool / Scan
+                      </th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {isId ? "Jumlah" : "Runs"}
+                      </th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">Cache</th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {isId ? "Kredit CMC" : "CMC credits"}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono tabular-nums">
                     {(usage?.tool_breakdown ?? []).map((row) => (
                       <tr key={row.tool_name} className="hover:bg-muted/40">
-                        <td className="px-4 py-2.5">
+                        <td className="sticky left-0 z-10 bg-card px-4 py-2.5 whitespace-nowrap">
                           <ToolLabel name={row.tool_name} />
                         </td>
                         <td className="px-4 py-2.5 text-right text-foreground">{row.calls}</td>
@@ -537,15 +556,15 @@ export function UsageConsole() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-subtle-foreground">
-                      <th className="px-4 py-2.5">Date</th>
-                      <th className="px-4 py-2.5 text-right">Runs</th>
-                      <th className="px-4 py-2.5 text-right">Credits</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">{isId ? "Tanggal" : "Date"}</th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">{isId ? "Jumlah" : "Runs"}</th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">{isId ? "Kredit" : "Credits"}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono tabular-nums">
                     {filteredDaily.map((row) => (
                       <tr key={row.date_utc} className="hover:bg-muted/40">
-                        <td className="px-4 py-2.5 text-foreground">{row.date_utc}</td>
+                        <td className="px-4 py-2.5 whitespace-nowrap text-foreground">{row.date_utc}</td>
                         <td className="px-4 py-2.5 text-right text-muted-foreground">{row.calls}</td>
                         <td className="px-4 py-2.5 text-right font-semibold text-foreground">
                           {row.cmc_credits.toLocaleString()}
@@ -598,22 +617,28 @@ export function UsageConsole() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border font-mono text-[11px] uppercase tracking-wider text-subtle-foreground">
-                      <th className="px-4 py-2.5">Timestamp (UTC)</th>
-                      <th className="px-4 py-2.5">Tool / Scan</th>
-                      <th className="px-4 py-2.5">Surface</th>
-                      <th className="px-4 py-2.5">Cache</th>
-                      <th className="px-4 py-2.5 text-right">{isId ? "Durasi Server" : "Server Duration"}</th>
-                      <th className="px-4 py-2.5 text-right">CMC credits</th>
-                      <th className="px-4 py-2.5">Evidence</th>
+                      <th className="sticky left-0 z-10 bg-card px-4 py-2.5 whitespace-nowrap">
+                        Timestamp (UTC)
+                      </th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">Tool / Scan</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">Surface</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">Cache</th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {isId ? "Durasi Server" : "Server Duration"}
+                      </th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {isId ? "Kredit CMC" : "CMC credits"}
+                      </th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">Evidence</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono tabular-nums">
                     {filteredRequests.map((req, idx) => (
                       <tr key={`${req.created_at}-${req.tool_name}-${idx}`} className="hover:bg-muted/40">
-                        <td className="px-4 py-2.5 text-muted-foreground">
+                        <td className="sticky left-0 z-10 bg-card px-4 py-2.5 whitespace-nowrap text-muted-foreground">
                           {formatUtcTimestamp(req.created_at)}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-2.5 whitespace-nowrap">
                           <div className="flex items-center gap-2">
                             <ToolLabel name={req.tool_name} />
                             {req.status_code !== 200 && req.status_code !== 0 ? (
@@ -623,19 +648,21 @@ export function UsageConsole() {
                             ) : null}
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 uppercase text-muted-foreground">{req.surface}</td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-2.5 uppercase whitespace-nowrap text-muted-foreground">
+                          {req.surface}
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
                           <Badge tone={req.cache_hit ? "info" : "neutral"}>
                             {req.cache_hit ? "CACHED" : "LIVE"}
                           </Badge>
                         </td>
-                        <td className="px-4 py-2.5 text-right text-muted-foreground">
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground">
                           {formatLatency(req.latency_ms)}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-semibold text-foreground">
+                        <td className="px-4 py-2.5 text-right font-semibold whitespace-nowrap text-foreground">
                           {req.credit_cost.toLocaleString()}
                         </td>
-                        <td className="px-4 py-2.5">
+                        <td className="px-4 py-2.5 whitespace-nowrap">
                           {req.evidence_id ? (
                             <Link
                               href={`/app/evidence?id=${encodeURIComponent(req.evidence_id)}`}
@@ -657,22 +684,31 @@ export function UsageConsole() {
                 {filteredRequests.map((req, idx) => (
                   <li key={`${req.created_at}-${req.tool_name}-${idx}`} className="space-y-2 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <ToolLabel name={req.tool_name} />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ToolLabel name={req.tool_name} />
+                        {req.status_code !== 200 && req.status_code !== 0 ? (
+                          <Badge tone={req.status_code >= 500 ? "warning" : "neutral"}>
+                            {req.status_code === 499 ? "CANCELLED" : req.status_code}
+                          </Badge>
+                        ) : null}
+                      </div>
                       <Badge tone={req.cache_hit ? "info" : "neutral"}>
                         {req.cache_hit ? "CACHED" : "LIVE"}
                       </Badge>
                     </div>
                     <p className="font-mono text-[11px] text-subtle-foreground">
                       {formatUtcTimestamp(req.created_at)} · {req.surface.toUpperCase()} ·{" "}
-                      {formatLatency(req.latency_ms)} · {req.credit_cost.toLocaleString()} CMC credit
-                      {req.credit_cost === 1 ? "" : "s"}
+                      {formatLatency(req.latency_ms)} · {req.credit_cost.toLocaleString()}{" "}
+                      {isId
+                        ? "kredit CMC"
+                        : `CMC credit${req.credit_cost === 1 ? "" : "s"}`}
                     </p>
                     {req.evidence_id ? (
                       <Link
                         href={`/app/evidence?id=${encodeURIComponent(req.evidence_id)}`}
-                        className="inline-flex min-h-11 items-center font-mono text-xs font-semibold text-link hover:underline"
+                        className="inline-flex min-h-10 items-center font-mono text-xs font-semibold text-link hover:underline"
                       >
-                        Inspect {req.evidence_id}
+                        {isId ? "Periksa" : "Inspect"} {req.evidence_id}
                       </Link>
                     ) : null}
                   </li>

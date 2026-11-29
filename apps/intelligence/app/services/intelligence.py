@@ -2814,6 +2814,12 @@ async def analyze_derivatives(
         venues_timestamp=venues_timestamp_iso,
         venues_vs_pairs_skew_minutes=venues_vs_pairs_skew_minutes,
         timestamp_warning=timestamp_warning,
+        venue_count=parsed.venue_count,
+        top1_venue_oi_share_pct=parsed.top1_venue_oi_share_pct,
+        top3_venue_oi_share_pct=parsed.top3_venue_oi_share_pct,
+        venue_hhi=parsed.venue_hhi,
+        funding_observations_count=parsed.funding_observations_count,
+        funding_missing_count=parsed.funding_missing_count,
         market_pairs=pair_models,
         market_wide_liquidations=market_wide_liquidations,
         derivatives_venues=derivatives_venues,
@@ -2944,7 +2950,14 @@ async def _resolve(
 ) -> tuple[dict[str, int], list[str]]:
     resolution = await deps.assets.resolve(symbols)
     missing = [symbol for symbol in symbols if symbol not in resolution.ids]
-    notes = list(resolution.limitations)
+    missing_set = set(missing)
+    # Suppress generic "not found in market_assets" lines for symbols we are about to
+    # disambiguate via /v1/cryptocurrency/map (internal-absent vs non-existent symbol).
+    notes = [
+        item
+        for item in resolution.limitations
+        if not any(item == f"{sym} was not found in market_assets" for sym in missing_set)
+    ]
     if ambiguous_out is not None and resolution.ambiguous_symbols:
         ambiguous_out.update(resolution.ambiguous_symbols)
     still_unresolved: list[str] = []
@@ -2958,10 +2971,24 @@ async def _resolve(
             record.error_category = "symbol_not_found"
         extra = choose_ids(missing, map_rows(payload or {}))
         resolution.ids.update(extra.ids)
-        notes.extend(extra.limitations)
+        for item in extra.limitations:
+            if any(item == f"{sym} was not found in market_assets" for sym in missing_set):
+                continue
+            notes.append(item)
+        for sym in missing:
+            if sym in extra.ids:
+                notes.append(
+                    f"{sym} is not in internal market_assets; resolved via CoinMarketCap "
+                    "/v1/cryptocurrency/map (ASSET_NOT_IN_INTERNAL_UNIVERSE)."
+                )
+            else:
+                notes.append(
+                    f"{sym}: SYMBOL_NOT_FOUND — not found in internal market_assets or "
+                    "CoinMarketCap /v1/cryptocurrency/map."
+                )
+                still_unresolved.append(sym)
         if ambiguous_out is not None and extra.ambiguous_symbols:
             ambiguous_out.update(extra.ambiguous_symbols)
-        still_unresolved = [s for s in missing if s not in resolution.ids]
     if unresolved_out is not None:
         unresolved_out.extend(still_unresolved)
     return resolution.ids, notes
@@ -2975,14 +3002,22 @@ async def _quoted(
     if not ids:
         return {}
     ordered = sorted(set(ids.values()))
+    id_to_symbols: dict[int, list[str]] = {}
+    for sym, cid in ids.items():
+        id_to_symbols.setdefault(cid, []).append(sym)
     payload = await collector.get(
         QUOTES,
         {"id": ",".join(str(item) for item in ordered), "convert": currency},
     )
     found: dict[str, dict[str, object]] = {}
     for asset in keyed_assets(payload or {}):
+        raw_id = asset.get("id")
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id in id_to_symbols:
+            for sym in id_to_symbols[raw_id]:
+                found[sym] = asset
+            continue
         symbol = str(asset.get("symbol") or "").upper()
-        if symbol:
+        if symbol and symbol in ids:
             found[symbol] = asset
     return found
 

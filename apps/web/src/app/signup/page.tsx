@@ -39,7 +39,7 @@ export default function SignupPage() {
   return (
     <main
       id="content"
-      className="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center px-4 py-10 sm:px-6"
+      className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center px-4 py-12 sm:px-6"
     >
       <SignupForm configured={configured} />
     </main>

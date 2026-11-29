@@ -358,6 +358,39 @@ export function AnomalyDirectionBadge({
   );
 }
 
+export function MarketQualityBadge({
+  quality,
+}: {
+  quality: "TRUSTED_LIQUIDITY" | "LOW_LIQUIDITY_THIN_BOOK" | "UNKNOWN_LIQUIDITY" | null | undefined;
+}) {
+  if (!quality) {
+    return (
+      <span className={`${BASE} border-border bg-muted text-muted-foreground`}>
+        —
+      </span>
+    );
+  }
+  const config: Record<
+    "TRUSTED_LIQUIDITY" | "LOW_LIQUIDITY_THIN_BOOK" | "UNKNOWN_LIQUIDITY",
+    { label: string; style: string }
+  > = {
+    TRUSTED_LIQUIDITY: {
+      label: "TRUSTED",
+      style: "border-positive/35 bg-positive-soft text-positive",
+    },
+    LOW_LIQUIDITY_THIN_BOOK: {
+      label: "THIN BOOK",
+      style: "border-warning/40 bg-warning-soft text-warning",
+    },
+    UNKNOWN_LIQUIDITY: {
+      label: "UNKNOWN",
+      style: "border-border bg-muted text-muted-foreground",
+    },
+  };
+  const item = config[quality];
+  return <span className={`${BASE} ${item.style}`}>{item.label}</span>;
+}
+
 export function explainEvidenceStatus(
   status: EvidenceStatus | string,
   locale: "en" | "id" = "en",

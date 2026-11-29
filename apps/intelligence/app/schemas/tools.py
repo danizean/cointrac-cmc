@@ -848,6 +848,39 @@ class DerivativesAnalysisData(StrictModel):
     venues_timestamp: str | None = None
     venues_vs_pairs_skew_minutes: float | None = Field(default=None, ge=0.0)
     timestamp_warning: str | None = None
+    venue_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Distinct venues contributing to included sampled open_interest.",
+    )
+    top1_venue_oi_share_pct: FiniteFloat | None = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Largest single-venue share (%) of included sampled open_interest.",
+    )
+    top3_venue_oi_share_pct: FiniteFloat | None = Field(
+        default=None,
+        ge=0.0,
+        le=100.0,
+        description="Top-3 venue combined share (%) of included sampled open_interest.",
+    )
+    venue_hhi: FiniteFloat | None = Field(
+        default=None,
+        ge=0.0,
+        le=10000.0,
+        description="Herfindahl-Hirschman Index (0-10000) across included venues' OI shares.",
+    )
+    funding_observations_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Sampled derivative pairs carrying a valid numeric funding_rate.",
+    )
+    funding_missing_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Sampled derivative pairs missing a valid funding_rate.",
+    )
     market_pairs: list[DerivativePairObservation] = Field(default_factory=list)
     market_wide_liquidations: MarketWideLiquidationsContext | None = None
     derivatives_venues: DerivativesVenuesContext | None = None

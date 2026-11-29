@@ -2,6 +2,7 @@
 
 import { ChevronDown, Info } from "lucide-react";
 import Link from "next/link";
+import { TradingDisclaimer } from "@/components/trading-disclaimer";
 import type { AIStructuredSummaryPayload, AISummaryTone } from "@/lib/control-plane-api";
 
 function tonePillClass(tone: AISummaryTone): string {
@@ -98,7 +99,7 @@ function MiniSparkline({
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         aria-label={label}
-        className="shrink-0 overflow-visible"
+        className="h-10 w-[140px] max-w-full shrink-0 overflow-visible sm:w-[180px]"
       >
         <polyline
           fill="none"
@@ -131,7 +132,7 @@ export function AIStructuredCard({
   const hasDetails = summary.details.length > 0;
 
   return (
-    <div className="space-y-3 rounded-[14px] border border-border bg-card/65 p-3.5 sm:p-4">
+    <div className="min-w-0 max-w-full space-y-3 overflow-hidden rounded-[14px] border border-border bg-card/65 p-3 sm:p-4">
       {/* Headline Regime / Sentiment Chip */}
       {summary.headline_chip ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -170,7 +171,7 @@ export function AIStructuredCard({
             return (
               <div
                 key={kpi.label}
-                className="flex flex-col justify-between rounded-[11px] border border-border/80 bg-background/65 px-3 py-2.5"
+                className="flex min-w-0 flex-col justify-between rounded-[11px] border border-border/80 bg-background/65 px-2.5 py-2 sm:px-3 sm:py-2.5"
               >
                 <div className="flex items-center justify-between gap-1">
                   <span className="truncate font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
@@ -220,7 +221,7 @@ export function AIStructuredCard({
         ? summary.tables.map((table) => (
             <div
               key={table.title}
-              className="overflow-x-auto rounded-[12px] border border-border bg-background/65"
+              className="max-w-full overflow-x-auto rounded-[12px] border border-border bg-background/65"
             >
               <div className="border-b border-border bg-muted/45 px-3 py-2 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
                 {table.title}
@@ -296,6 +297,13 @@ export function AIStructuredCard({
           ) : null}
         </details>
       ) : null}
+
+      <TradingDisclaimer
+        variant="compact"
+        context="ai_analysis"
+        expandable
+        showTermsLink={!isAdminSandbox}
+      />
     </div>
   );
 }

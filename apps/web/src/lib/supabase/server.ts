@@ -9,7 +9,7 @@ import { intelligenceApiUrl } from "@/lib/env";
 import { proxyAuthHeaders } from "@/lib/proxy-auth";
 import { getSupabasePublicConfig } from "./config";
 
-export async function createSupabaseServerClient(): Promise<SupabaseClient | null> {
+export const createSupabaseServerClient = cache(async (): Promise<SupabaseClient | null> => {
   const cfg = getSupabasePublicConfig();
   if (!cfg) return null;
 
@@ -36,7 +36,7 @@ export async function createSupabaseServerClient(): Promise<SupabaseClient | nul
       },
     },
   });
-}
+});
 
 export type VerifiedServerIdentity = {
   configured: boolean;
@@ -46,9 +46,9 @@ export type VerifiedServerIdentity = {
 
 /**
  * Always verifies the user against Supabase Auth via getUser() rather than
- * trusting unverified cookie contents from getSession().
+ * trusting unverified cookie contents from getSession(). Cached per request.
  */
-export async function getVerifiedServerIdentity(): Promise<VerifiedServerIdentity> {
+export const getVerifiedServerIdentity = cache(async (): Promise<VerifiedServerIdentity> => {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return { configured: false, user: null, emailVerified: false };
@@ -67,7 +67,7 @@ export async function getVerifiedServerIdentity(): Promise<VerifiedServerIdentit
     user,
     emailVerified: Boolean(user.email_confirmed_at),
   };
-}
+});
 
 export type PlatformRoleStatus = "super_admin" | "user" | "unknown";
 
@@ -77,13 +77,11 @@ export type PlatformRoleStatus = "super_admin" | "user" | "unknown";
  */
 export const resolveServerPlatformRole = cache(async (): Promise<PlatformRoleStatus> => {
   try {
+    const { user, emailVerified } = await getVerifiedServerIdentity();
+    if (!user || !emailVerified) return "unknown";
+
     const supabase = await createSupabaseServerClient();
     if (!supabase) return "unknown";
-    const {
-      data: { user },
-      error,
-    } = await supabase.auth.getUser();
-    if (error || !user?.email_confirmed_at) return "unknown";
 
     const {
       data: { session },
@@ -96,7 +94,7 @@ export const resolveServerPlatformRole = cache(async (): Promise<PlatformRoleSta
       method: "GET",
       headers,
       cache: "no-store",
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(1500),
     });
     if (!response.ok) return "unknown";
     const payload = (await response.json()) as { is_super_admin?: unknown };

@@ -12,7 +12,7 @@ import {
   Terminal,
 } from "lucide-react";
 import Link from "next/link";
-import { PROMPT_CATALOG, RESOURCE_CATALOG } from "@/lib/catalog";
+import { PROMPT_CATALOG, RESOURCE_CATALOG, publicMcpUrl } from "@/lib/catalog";
 import { MARKETING } from "@/lib/marketing-copy";
 import { useAppPreferences } from "../app-preferences";
 import { HeroConsole } from "./hero-console";
@@ -33,9 +33,9 @@ export function HomeView() {
         />
         <section
           aria-labelledby="hero-heading"
-          className="relative mx-auto grid w-full max-w-[1240px] items-center gap-12 px-4 pb-16 pt-12 sm:px-6 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)] lg:px-8 lg:pb-24 lg:pt-20"
+          className="relative mx-auto grid w-full max-w-[1240px] items-center gap-8 px-4 pb-12 pt-8 sm:gap-10 sm:px-6 sm:pb-16 sm:pt-12 lg:grid-cols-[minmax(0,1.08fr)_minmax(360px,0.92fr)] lg:gap-12 lg:px-8 lg:pb-24 lg:pt-20"
         >
-          <div className="space-y-7">
+          <div className="space-y-5 sm:space-y-7">
             <div className="ct-enter inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-link">
               <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{copy.eyebrow}</span>
@@ -43,35 +43,37 @@ export function HomeView() {
 
             <h1
               id="hero-heading"
-              className="ct-enter-delay-1 max-w-[17ch] text-4xl font-semibold leading-[1.06] tracking-[-0.03em] text-foreground sm:text-5xl lg:text-[56px]"
+              className="ct-enter-delay-1 max-w-[17ch] text-[32px] font-semibold leading-[1.08] tracking-[-0.03em] text-foreground sm:text-5xl lg:text-[56px]"
             >
               {copy.title}
             </h1>
 
-            <p className="ct-enter-delay-2 max-w-xl text-[16px] leading-[1.65] text-muted-foreground sm:text-[17px]">
+            <p className="ct-enter-delay-2 max-w-xl text-[15px] leading-[1.65] text-muted-foreground sm:text-[17px]">
               {copy.lede}
             </p>
 
-            <div className="ct-enter-delay-3 flex flex-col gap-3 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="ct-enter-delay-3 flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
               <Link
                 href="/signup"
-                className="tg-btn tg-btn-primary ct-btn-glow inline-flex min-h-12 px-6"
+                className="tg-btn tg-btn-primary ct-btn-glow inline-flex min-h-12 w-full px-6 sm:w-auto"
               >
                 <span>{copy.primaryCta}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
-              <Link
-                href="/playground"
-                className="tg-btn tg-btn-secondary inline-flex min-h-12 bg-card/60 px-5"
-              >
-                <span>{locale === "id" ? "Buka Playground" : "Open Playground"}</span>
-              </Link>
-              <Link
-                href="/docs"
-                className="inline-flex min-h-11 items-center justify-center px-3 text-sm font-semibold text-link transition-colors hover:text-foreground"
-              >
-                {copy.secondaryCta}
-              </Link>
+              <div className="grid grid-cols-2 gap-2.5 sm:flex sm:items-center sm:gap-3">
+                <Link
+                  href="/playground"
+                  className="tg-btn tg-btn-secondary inline-flex min-h-11 bg-card/60 px-4 sm:min-h-12 sm:px-5"
+                >
+                  <span>{locale === "id" ? "Buka Playground" : "Open Playground"}</span>
+                </Link>
+                <Link
+                  href="/docs"
+                  className="inline-flex min-h-11 items-center justify-center rounded-[10px] border border-border/70 px-3 text-sm font-semibold text-link transition-colors hover:border-border hover:text-foreground sm:border-transparent"
+                >
+                  {copy.secondaryCta}
+                </Link>
+              </div>
             </div>
           </div>
 
@@ -84,7 +86,7 @@ export function HomeView() {
         <h2 id="guarantees-heading" className="sr-only">
           {locale === "id" ? "Jaminan Arsitektur Data" : "Engineering Guarantees"}
         </h2>
-        <div className="mx-auto grid max-w-[1240px] grid-cols-2 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-4 lg:px-8">
+        <div className="mx-auto grid max-w-[1240px] grid-cols-2 gap-4 px-4 py-5 sm:gap-6 sm:px-6 sm:py-6 lg:grid-cols-4 lg:px-8">
           <div className="flex items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[9px] border border-border bg-card text-link">
               <FileCheck2 className="h-4 w-4" aria-hidden="true" />
@@ -136,7 +138,7 @@ export function HomeView() {
 
       <div className="mx-auto w-full max-w-[1240px] px-4 sm:px-6 lg:px-8">
         {/* Asymmetric Bento Architecture */}
-        <section aria-labelledby="architecture-heading" className="py-20">
+        <section aria-labelledby="architecture-heading" className="py-12 sm:py-16 lg:py-20">
           <div className="max-w-3xl">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-link">
               {locale === "id" ? "Arsitektur" : "Architecture"}
@@ -201,7 +203,7 @@ export function HomeView() {
         </section>
 
         {/* Connected Pipeline Flow */}
-        <section aria-labelledby="pipeline-heading" className="border-t border-border py-20">
+        <section aria-labelledby="pipeline-heading" className="border-t border-border py-12 sm:py-16 lg:py-20">
           <div className="max-w-3xl">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-link">
               {locale === "id" ? "Alur Kerja" : "How It Works"}
@@ -242,21 +244,21 @@ export function HomeView() {
         </section>
 
         {/* Dual Interface: REST API & MCP */}
-        <section className="border-t border-border py-20">
-          <div className="grid gap-6 lg:grid-cols-2">
-            <article className="ct-surface-featured flex flex-col justify-between rounded-[18px] p-7">
+        <section className="border-t border-border py-12 sm:py-16 lg:py-20">
+          <div className="grid gap-5 sm:gap-6 lg:grid-cols-2">
+            <article className="ct-surface-featured flex flex-col justify-between rounded-[18px] p-5 sm:p-7">
               <div>
                 <div className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-link">
                   <Terminal className="h-4 w-4" aria-hidden="true" />
                   <span>REST API</span>
                 </div>
-                <h2 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
-                  Unified HTTP JSON Endpoints
+                <h2 className="mt-3 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+                  {locale === "id" ? "Endpoint HTTP JSON Terpadu" : "Unified HTTP JSON Endpoints"}
                 </h2>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
                   {copy.channels[2]?.body}
                 </p>
-                <div className="mt-5 rounded-[10px] border border-border bg-code-bg px-4 py-3 font-mono text-xs text-muted-foreground">
+                <div className="mt-5 overflow-x-auto whitespace-nowrap rounded-[10px] border border-border bg-code-bg px-4 py-3 font-mono text-xs text-muted-foreground">
                   <span className="text-positive">GET</span>{" "}
                   <span className="text-foreground">/v1/intelligence/market-overview</span>
                   <span className="mx-2 text-border-strong">·</span>
@@ -274,21 +276,25 @@ export function HomeView() {
               </div>
             </article>
 
-            <article className="ct-surface-featured flex flex-col justify-between rounded-[18px] p-7">
+            <article className="ct-surface-featured flex flex-col justify-between rounded-[18px] p-5 sm:p-7">
               <div>
                 <div className="inline-flex items-center gap-2 font-mono text-xs font-semibold uppercase tracking-wider text-link">
                   <Plug className="h-4 w-4" aria-hidden="true" />
                   <span>Model Context Protocol</span>
                 </div>
-                <h2 className="mt-3 text-2xl font-semibold tracking-tight text-foreground">
-                  Streamable HTTP &amp; Local stdio MCP
+                <h2 className="mt-3 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+                  {locale === "id"
+                    ? "Streamable HTTP & stdio MCP Lokal"
+                    : "Streamable HTTP & Local stdio MCP"}
                 </h2>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{copy.mcpLede}</p>
-                <div className="mt-5 rounded-[10px] border border-border bg-code-bg px-4 py-3 font-mono text-xs text-muted-foreground">
+                <div className="mt-5 overflow-x-auto whitespace-nowrap rounded-[10px] border border-border bg-code-bg px-4 py-3 font-mono text-xs text-muted-foreground">
                   <span className="text-link">POST</span>{" "}
-                  <span className="text-foreground">https://mcp.cointrac.xyz/mcp</span>
+                  <span className="text-foreground">{publicMcpUrl()}</span>
                   <span className="mx-2 text-border-strong">·</span>
-                  <span>14 tools · typed schemas</span>
+                  <span>
+                    {locale === "id" ? "14 tools · skema terketik" : "14 tools · typed schemas"}
+                  </span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-subtle-foreground">
                   {copy.mcpNote}
@@ -308,7 +314,7 @@ export function HomeView() {
         </section>
 
         {/* Audiences */}
-        <section aria-labelledby="audiences-heading" className="border-t border-border py-20">
+        <section aria-labelledby="audiences-heading" className="border-t border-border py-12 sm:py-16 lg:py-20">
           <h2
             id="audiences-heading"
             className="text-2xl font-semibold tracking-[-0.02em] text-foreground sm:text-3xl"
@@ -329,7 +335,7 @@ export function HomeView() {
         </section>
 
         {/* Pricing & Quota Transparency */}
-        <section id="pricing" className="scroll-mt-24 border-t border-border py-20">
+        <section id="pricing" className="scroll-mt-24 border-t border-border py-12 sm:py-16 lg:py-20">
           <div className="max-w-3xl">
             <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-link">
               {locale === "id" ? "Paket & Kuota" : "Plans & Quotas"}
@@ -395,14 +401,14 @@ export function HomeView() {
         </section>
 
         {/* FAQ */}
-        <section aria-labelledby="faq-heading" className="border-t border-border py-20">
+        <section aria-labelledby="faq-heading" className="border-t border-border py-12 sm:py-16 lg:py-20">
           <h2
             id="faq-heading"
             className="text-2xl font-semibold tracking-[-0.02em] text-foreground sm:text-3xl"
           >
             {copy.faqTitle}
           </h2>
-          <div className="ct-surface-card mt-8 divide-y divide-border rounded-[16px] px-6">
+          <div className="ct-surface-card mt-8 divide-y divide-border rounded-[16px] px-4 sm:px-6">
             {copy.faq.map((item) => (
               <details key={item.question} className="group py-2.5">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-sm font-semibold text-foreground sm:text-base">
@@ -420,8 +426,8 @@ export function HomeView() {
         </section>
 
         {/* Closing CTA */}
-        <section className="border-t border-border py-16">
-          <div className="ct-surface-featured ct-hero-glow rounded-[20px] p-7 sm:p-10 lg:flex lg:items-center lg:justify-between lg:gap-10">
+        <section className="border-t border-border py-12 sm:py-16">
+          <div className="ct-surface-featured ct-hero-glow rounded-[20px] p-6 sm:p-10 lg:flex lg:items-center lg:justify-between lg:gap-10">
             <div className="max-w-2xl">
               <h2 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-3xl">
                 {copy.closingTitle}

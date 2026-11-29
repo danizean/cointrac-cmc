@@ -66,7 +66,7 @@ export default function DocsPage() {
       {
         "@type": "ItemList",
         name: "CoinTrac REST API Endpoints",
-        numberOfItems: TOOL_CATALOG.length + 1,
+        numberOfItems: TOOL_CATALOG.length + 4,
         itemListElement: [
           ...TOOL_CATALOG.map((tool, idx) => ({
             "@type": "ListItem",
@@ -77,8 +77,26 @@ export default function DocsPage() {
           {
             "@type": "ListItem",
             position: TOOL_CATALOG.length + 1,
+            name: "GET /v1/capabilities",
+            description: "Inspect plan tier, credit budget percentage, and per-tool capability state.",
+          },
+          {
+            "@type": "ListItem",
+            position: TOOL_CATALOG.length + 2,
             name: "POST /v1/hidden-gems/scans",
-            description: "Enqueue deterministic Hidden Gem Discovery scan with Idempotency-Key support.",
+            description: "Enqueue deterministic Hidden Gem Discovery V1.2 scan with Idempotency-Key support.",
+          },
+          {
+            "@type": "ListItem",
+            position: TOOL_CATALOG.length + 3,
+            name: "GET /v1/hidden-gems/candidates",
+            description: "Filter scored Hidden Gem V1.2 candidates across Momentum, Tradeability, and Risk pillars.",
+          },
+          {
+            "@type": "ListItem",
+            position: TOOL_CATALOG.length + 4,
+            name: "GET /v1/hidden-gems/quality-stats",
+            description: "Aggregated forward T+1/3/7/14/30d outcome accuracy by track and score version.",
           },
         ],
       },

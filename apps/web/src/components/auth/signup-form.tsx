@@ -7,11 +7,18 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Loader2,
   Mail,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
-import { EMAIL_OTP_LENGTH, normalizeEmailOtp, passwordFailureCopy, validatePasswordStrength } from "@/lib/auth-redirect";
+import { CoinTracMark } from "@/components/site-header";
+import {
+  EMAIL_OTP_LENGTH,
+  normalizeEmailOtp,
+  passwordFailureCopy,
+  validatePasswordStrength,
+} from "@/lib/auth-redirect";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 
 const OTP_NOTICE_MS = 4000;
@@ -27,8 +34,11 @@ export function SignupForm({ configured }: { configured: boolean }) {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [resending, setResending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [otp, setOtp] = useState("");
@@ -58,6 +68,12 @@ export function SignupForm({ configured }: { configured: boolean }) {
     }, OTP_NOTICE_MS);
   }
 
+  function handlePasswordKeyCheck(event: KeyboardEvent<HTMLInputElement>) {
+    if (typeof event.getModifierState === "function") {
+      setCapsLockOn(event.getModifierState("CapsLock"));
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
@@ -65,20 +81,13 @@ export function SignupForm({ configured }: { configured: boolean }) {
 
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail || !normalizedEmail.includes("@")) {
-      setError(
-        isId ? "Masukkan alamat email yang valid." : "Enter a valid email address.",
-      );
+      setError(isId ? "Masukkan alamat email yang valid." : "Enter a valid email address.");
       return;
     }
 
     const strength = validatePasswordStrength(password);
     if (!strength.valid) {
-      setError(
-        passwordFailureCopy(
-          strength.code,
-          isId,
-        ),
-      );
+      setError(passwordFailureCopy(strength.code, isId));
       return;
     }
 
@@ -97,6 +106,7 @@ export function SignupForm({ configured }: { configured: boolean }) {
       return;
     }
 
+    let didNavigate = false;
     setSubmitting(true);
     try {
       const redirectTo = `${window.location.origin}/auth/callback?next=/app`;
@@ -150,15 +160,16 @@ export function SignupForm({ configured }: { configured: boolean }) {
       }
 
       if (data.session) {
+        didNavigate = true;
+        setRedirecting(true);
         router.replace("/app");
-        router.refresh();
         return;
       }
 
       setOtp("");
       setPendingEmail(normalizedEmail);
     } finally {
-      setSubmitting(false);
+      if (!didNavigate) setSubmitting(false);
     }
   }
 
@@ -184,6 +195,7 @@ export function SignupForm({ configured }: { configured: boolean }) {
       });
       return;
     }
+    let didNavigate = false;
     setVerifying(true);
     try {
       const { error: verifyError } = await supabase.auth.verifyOtp({
@@ -217,135 +229,171 @@ export function SignupForm({ configured }: { configured: boolean }) {
         }
         return;
       }
+      didNavigate = true;
+      setRedirecting(true);
       router.replace("/app");
-      router.refresh();
     } finally {
-      setVerifying(false);
+      if (!didNavigate) setVerifying(false);
     }
   }
 
   async function handleResend() {
-    if (!pendingEmail) return;
+    if (!pendingEmail || resending) return;
     clearOtpNotice();
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
-    const { error: resendError } = await supabase.auth.resend({
-      type: "signup",
-      email: pendingEmail,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/app`,
-      },
-    });
-    if (resendError) {
-      showOtpNotice({
-        tone: "error",
-        message:
-          resendError.status === 429
-            ? isId
-              ? "Mohon tunggu sebelum meminta email verifikasi lagi."
-              : "Please wait before requesting another verification email."
-            : resendError.message,
+    setResending(true);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: pendingEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/app`,
+        },
       });
-      return;
+      if (resendError) {
+        showOtpNotice({
+          tone: "error",
+          message:
+            resendError.status === 429
+              ? isId
+                ? "Mohon tunggu sebelum meminta email verifikasi lagi."
+                : "Please wait before requesting another verification email."
+              : resendError.message,
+        });
+        return;
+      }
+      setOtp("");
+      showOtpNotice({
+        tone: "success",
+        message: isId
+          ? "Kode baru terkirim. Periksa kotak masuk atau folder spam Anda."
+          : "A new code was sent. Check your inbox and spam folder.",
+      });
+    } finally {
+      setResending(false);
     }
-    setOtp("");
-    showOtpNotice({
-      tone: "success",
-      message: isId
-        ? "Kode baru terkirim. Periksa kotak masuk atau folder spam Anda."
-        : "A new code was sent. Check your inbox and spam folder.",
-    });
   }
+
+  const fieldClass =
+    "h-11 w-full rounded-[10px] border border-border-strong/75 bg-input-bg px-3.5 text-sm text-foreground placeholder:text-subtle-foreground transition-[border-color,box-shadow] hover:border-border-strong focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20";
+
+  const hasLength = password.length >= 12 && password.length <= 128;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasDigit = /\d/.test(password);
+  const confirmMismatch =
+    confirmPassword.length > 0 && password !== confirmPassword;
 
   if (pendingEmail) {
     return (
-      <div className="ct-surface-featured ct-enter rounded-[18px] p-6 sm:p-8">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] border border-positive/30 bg-positive/10 text-positive">
+      <div className="ct-enter space-y-6">
+        <div className="space-y-2 text-center">
+          <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-[12px] border border-positive/30 bg-positive/10 text-positive shadow-sm">
             <Mail className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <div>
-            <h1 className="text-lg font-semibold text-foreground">
-              {isId ? "Masukkan kode email" : "Enter your email code"}
-            </h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-              {isId ? "Kode 6 digit dikirim ke " : "A 6-digit code was sent to "}
-              <span className="font-mono text-foreground">{pendingEmail}</span>.{" "}
-              {isId
-                ? "Tautan di email yang sama juga tetap membuka akun."
-                : "The link in the same email still confirms the account."}
-            </p>
           </div>
+          <h1 className="text-[23px] font-semibold tracking-[-0.025em] text-foreground sm:text-[26px]">
+            {isId ? "Verifikasi email Anda" : "Check your email"}
+          </h1>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {isId ? "Kode 6 digit dikirim ke " : "We sent a 6-digit code to "}
+            <span className="font-mono text-foreground">{pendingEmail}</span>.{" "}
+            {isId
+              ? "Tautan di email juga dapat membuka akun Anda."
+              : "You can also click the link in that email."}
+          </p>
         </div>
 
-        {otpNotice && (
-          <div
-            role={otpNotice.tone === "error" ? "alert" : "status"}
-            aria-live="polite"
-            className={
-              otpNotice.tone === "error"
-                ? "mt-4 flex items-start gap-2.5 rounded-[12px] border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-foreground"
-                : "mt-4 flex items-start gap-2.5 rounded-[12px] border border-positive/30 bg-positive/10 p-3.5 text-xs text-foreground"
-            }
-          >
-            {otpNotice.tone === "error" ? (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-hidden="true" />
-            )}
-            <span>{otpNotice.message}</span>
-          </div>
-        )}
+        <div className="ct-surface-featured relative overflow-hidden rounded-[16px] p-6 sm:p-7">
+          {(verifying || redirecting) && (
+            <div aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-muted">
+              <div className="ct-progress-bar h-full w-2/5 bg-primary" />
+            </div>
+          )}
+          {otpNotice && (
+            <div
+              role={otpNotice.tone === "error" ? "alert" : "status"}
+              aria-live="polite"
+              className={
+                otpNotice.tone === "error"
+                  ? "mb-5 flex items-start gap-2.5 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-xs text-foreground"
+                  : "mb-5 flex items-start gap-2.5 rounded-[10px] border border-positive/30 bg-positive/10 px-3.5 py-3 text-xs text-foreground"
+              }
+            >
+              {otpNotice.tone === "error" ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-hidden="true" />
+              )}
+              <span>{otpNotice.message}</span>
+            </div>
+          )}
 
-        <form onSubmit={handleVerify} className="mt-6 space-y-4" noValidate>
-          <div>
-            <label htmlFor="signup-otp" className="mb-1.5 block text-xs font-semibold text-foreground">
-              {isId ? "Kode verifikasi" : "Verification code"}
-            </label>
-            <input
-              id="signup-otp"
-              name="otp"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              autoFocus
-              maxLength={EMAIL_OTP_LENGTH}
-              required
-              value={otp}
-              onChange={(event) => {
-                clearOtpNotice();
-                setOtp(event.target.value.replace(/\D/g, "").slice(0, EMAIL_OTP_LENGTH));
-              }}
-              placeholder="000000"
-              className="min-h-11 w-full rounded-[10px] border border-border bg-input-bg px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.22em] text-foreground placeholder:text-subtle-foreground focus:border-primary focus:outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={verifying || normalizeEmailOtp(otp) === null}
-            className="tg-btn tg-btn-primary ct-btn-glow flex min-h-11 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {verifying
-              ? isId
-                ? "Memeriksa kode..."
-                : "Checking code..."
-              : isId
-                ? "Konfirmasi kode"
-                : "Confirm code"}
-          </button>
-        </form>
+          <form onSubmit={handleVerify} className="space-y-4" noValidate>
+            <div>
+              <label htmlFor="signup-otp" className="mb-1.5 block text-[13px] font-medium text-foreground">
+                {isId ? "Kode verifikasi" : "Verification code"}
+              </label>
+              <input
+                id="signup-otp"
+                name="otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={EMAIL_OTP_LENGTH}
+                required
+                value={otp}
+                onChange={(event) => {
+                  clearOtpNotice();
+                  setOtp(event.target.value.replace(/\D/g, "").slice(0, EMAIL_OTP_LENGTH));
+                }}
+                placeholder="000000"
+                className="h-11 w-full rounded-[10px] border border-border-strong/75 bg-input-bg px-3.5 text-center font-mono text-lg tracking-[0.26em] text-foreground placeholder:text-subtle-foreground transition-[border-color,box-shadow] focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/20"
+              />
+            </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={handleResend}
-            className="tg-btn tg-btn-secondary inline-flex cursor-pointer text-xs"
-          >
-            {isId ? "Kirim ulang kode" : "Send a new code"}
-          </button>
-          <Link href="/login" className="text-xs font-semibold text-link hover:underline">
-            {isId ? "Sudah punya akun? Masuk" : "Already confirmed? Sign in"}
-          </Link>
+            <button
+              type="submit"
+              disabled={verifying || redirecting || normalizeEmailOtp(otp) === null}
+              className="tg-btn tg-btn-primary ct-btn-glow flex min-h-11 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {(verifying || redirecting) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              <span>
+                {redirecting
+                  ? isId
+                    ? "Membuka workspace..."
+                    : "Opening workspace..."
+                  : verifying
+                    ? isId
+                      ? "Memeriksa kode..."
+                      : "Verifying..."
+                    : isId
+                      ? "Konfirmasi & Masuk"
+                      : "Verify & continue"}
+              </span>
+            </button>
+          </form>
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border/75 pt-4 text-xs">
+            <button
+              type="button"
+              onClick={() => void handleResend()}
+              disabled={resending}
+              className="cursor-pointer font-medium text-foreground underline-offset-2 transition-colors hover:text-link hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {resending
+                ? isId
+                  ? "Mengirim ulang..."
+                  : "Sending..."
+                : isId
+                  ? "Kirim ulang kode"
+                  : "Resend code"}
+            </button>
+            <Link href="/login" className="font-medium text-link underline-offset-2 hover:underline">
+              {isId ? "Kembali ke masuk" : "Back to sign in"}
+            </Link>
+          </div>
         </div>
       </div>
     );
@@ -353,32 +401,38 @@ export function SignupForm({ configured }: { configured: boolean }) {
 
   return (
     <div className="ct-enter space-y-6">
-      <div className="text-center">
-        <h1 className="text-2xl font-semibold tracking-[-0.025em] text-foreground sm:text-[28px]">
+      <div className="space-y-2 text-center">
+        <CoinTracMark className="mx-auto mb-3 h-9 w-9 shadow-sm" />
+        <h1 className="text-[23px] font-semibold tracking-[-0.025em] text-foreground sm:text-[26px]">
           {isId ? "Buat akun CoinTrac" : "Create your account"}
         </h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {isId
-            ? "Mulai pakai Market Intelligence API & server MCP tanpa kartu kredit."
-            : "Start building with deterministic crypto intelligence and MCP tools."}
+            ? "Mulai gunakan CoinTrac Intelligence secara gratis."
+            : "Start using CoinTrac Intelligence for free."}
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="ct-surface-featured rounded-[18px] p-6 sm:p-8"
+        className="ct-surface-featured relative overflow-hidden rounded-[16px] p-6 sm:p-7"
         noValidate
       >
+        {(submitting || redirecting) && (
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-muted">
+            <div className="ct-progress-bar h-full w-2/5 bg-primary" />
+          </div>
+        )}
         {!configured && (
           <div
-            role="alert"
-            className="mb-5 flex items-start gap-2.5 rounded-[12px] border border-accent/40 bg-accent/10 p-3.5 text-xs text-foreground"
+            role="status"
+            className="mb-5 flex items-start gap-2.5 rounded-[10px] border border-warning/35 bg-warning-soft px-3.5 py-3 text-xs text-foreground"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
             <span>
               {isId
-                ? "Kredensial autentikasi publik Supabase belum dikonfigurasi pada environment ini."
-                : "Supabase public authentication credentials are not configured in this environment yet."}
+                ? "Layanan autentikasi belum dikonfigurasi untuk environment ini."
+                : "Authentication service is not configured for this environment."}
             </span>
           </div>
         )}
@@ -386,7 +440,7 @@ export function SignupForm({ configured }: { configured: boolean }) {
         {error && (
           <div
             role="alert"
-            className="mb-5 flex items-start gap-2.5 rounded-[12px] border border-destructive/40 bg-destructive/10 p-3.5 text-xs text-foreground"
+            className="mb-5 flex items-start gap-2.5 rounded-[10px] border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-xs text-foreground"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
             <span>{error}</span>
@@ -397,27 +451,32 @@ export function SignupForm({ configured }: { configured: boolean }) {
           <div>
             <label
               htmlFor="signup-email"
-              className="mb-1.5 block text-xs font-semibold text-foreground"
+              className="mb-1.5 block text-[13px] font-medium text-foreground"
             >
-              {isId ? "Email kerja" : "Email address"}
+              {isId ? "Email" : "Email"}
             </label>
             <input
               id="signup-email"
               name="email"
               type="email"
               autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@company.com"
-              className="min-h-11 w-full rounded-[10px] border border-border bg-input-bg px-3.5 py-2.5 text-sm text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none"
+              onChange={(e) => {
+                if (error) setError(null);
+                setEmail(e.target.value);
+              }}
+              placeholder="name@gmail.com"
+              className={fieldClass}
             />
           </div>
 
           <div>
             <label
               htmlFor="signup-password"
-              className="mb-1.5 block text-xs font-semibold text-foreground"
+              className="mb-1.5 block text-[13px] font-medium text-foreground"
             >
               {isId ? "Kata sandi" : "Password"}
             </label>
@@ -430,17 +489,19 @@ export function SignupForm({ configured }: { configured: boolean }) {
                 required
                 minLength={12}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={
-                  isId
-                    ? "Min. 12 karakter (A-Z, a-z, 0-9)"
-                    : "Minimum 12 chars (A-Z, a-z, 0-9)"
-                }
-                className="min-h-11 w-full rounded-[10px] border border-border bg-input-bg py-2.5 pl-3.5 pr-11 text-sm text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none"
+                onKeyDown={handlePasswordKeyCheck}
+                onKeyUp={handlePasswordKeyCheck}
+                onChange={(e) => {
+                  if (error) setError(null);
+                  setPassword(e.target.value);
+                }}
+                placeholder="••••••••••••"
+                className={`${fieldClass} pr-11`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
+                aria-pressed={showPassword}
                 aria-label={
                   showPassword
                     ? isId
@@ -450,7 +511,7 @@ export function SignupForm({ configured }: { configured: boolean }) {
                       ? "Tampilkan kata sandi"
                       : "Show password"
                 }
-                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[7px] text-subtle-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -459,12 +520,34 @@ export function SignupForm({ configured }: { configured: boolean }) {
                 )}
               </button>
             </div>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] text-subtle-foreground">
+              <span className={password.length > 0 && hasLength ? "text-positive" : undefined}>
+                {isId ? "12+ karakter" : "12+ chars"}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={password.length > 0 && hasUpper ? "text-positive" : undefined}>
+                A–Z
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={password.length > 0 && hasLower ? "text-positive" : undefined}>
+                a–z
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={password.length > 0 && hasDigit ? "text-positive" : undefined}>
+                0–9
+              </span>
+            </p>
+            {capsLockOn && (
+              <p role="status" className="mt-1 text-[11px] font-medium text-warning">
+                {isId ? "Caps Lock aktif" : "Caps Lock is on"}
+              </p>
+            )}
           </div>
 
           <div>
             <label
               htmlFor="signup-confirm-password"
-              className="mb-1.5 block text-xs font-semibold text-foreground"
+              className="mb-1.5 block text-[13px] font-medium text-foreground"
             >
               {isId ? "Konfirmasi kata sandi" : "Confirm password"}
             </label>
@@ -477,13 +560,17 @@ export function SignupForm({ configured }: { configured: boolean }) {
                 required
                 minLength={12}
                 value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder={isId ? "Ulangi kata sandi Anda" : "Repeat your password"}
-                className="min-h-11 w-full rounded-[10px] border border-border bg-input-bg py-2.5 pl-3.5 pr-11 text-sm text-foreground placeholder:text-subtle-foreground transition-colors focus:border-primary focus:outline-none"
+                onChange={(e) => {
+                  if (error) setError(null);
+                  setConfirmPassword(e.target.value);
+                }}
+                placeholder="••••••••••••"
+                className={`${fieldClass} pr-11`}
               />
               <button
                 type="button"
                 onClick={() => setShowConfirm((prev) => !prev)}
+                aria-pressed={showConfirm}
                 aria-label={
                   showConfirm
                     ? isId
@@ -493,7 +580,7 @@ export function SignupForm({ configured }: { configured: boolean }) {
                       ? "Tampilkan konfirmasi"
                       : "Show confirmation password"
                 }
-                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[7px] text-subtle-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
               >
                 {showConfirm ? (
                   <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -502,39 +589,54 @@ export function SignupForm({ configured }: { configured: boolean }) {
                 )}
               </button>
             </div>
+            {confirmMismatch && (
+              <p className="mt-1.5 text-[11px] text-destructive">
+                {isId ? "Kata sandi belum cocok." : "Passwords do not match yet."}
+              </p>
+            )}
           </div>
         </div>
 
         <button
           type="submit"
-          disabled={submitting || !configured}
-          className="tg-btn tg-btn-primary ct-btn-glow mt-6 flex min-h-11 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={submitting || redirecting || !configured}
+          className="tg-btn tg-btn-primary ct-btn-glow mt-5 flex min-h-11 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {submitting
-            ? isId
-              ? "Membuat akun..."
-              : "Creating account..."
-            : isId
-              ? "Buat Akun"
-              : "Create account"}
+          {(submitting || redirecting) && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+          <span>
+            {redirecting
+              ? isId
+                ? "Membuka workspace..."
+                : "Opening workspace..."
+              : submitting
+                ? isId
+                  ? "Membuat akun..."
+                  : "Creating account..."
+                : isId
+                  ? "Buat akun"
+                  : "Create account"}
+          </span>
         </button>
 
-        <div className="mt-5 flex items-center justify-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-positive" aria-hidden="true" />
-          <span>
-            {isId
-              ? "Paket Free permanen · Tanpa kartu pembayaran"
-              : "Free tier included · No payment card required"}
-          </span>
+        <div className="mt-5 border-t border-border/75 pt-4 text-center text-xs text-muted-foreground">
+          {isId ? "Sudah punya akun? " : "Already have an account? "}
+          <Link href="/login" className="font-medium text-link underline-offset-2 hover:underline">
+            {isId ? "Masuk" : "Sign in"}
+          </Link>
         </div>
       </form>
 
-      <p className="text-center text-xs text-muted-foreground">
-        {isId ? "Sudah punya akun? " : "Already have an account? "}
-        <Link href="/login" className="font-semibold text-link hover:underline">
-          {isId ? "Masuk" : "Sign in"}
+      <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11.5px] text-subtle-foreground">
+        <span>{isId ? "Akun gratis" : "Free workspace"}</span>
+        <span aria-hidden="true">·</span>
+        <Link href="/playground" className="transition-colors hover:text-foreground">
+          {isId ? "Coba Playground" : "Try Playground"}
         </Link>
-      </p>
+        <span aria-hidden="true">·</span>
+        <Link href="/terms#risk-disclosure" className="transition-colors hover:text-foreground">
+          {isId ? "Risiko & Ketentuan" : "Risk disclosure"}
+        </Link>
+      </div>
     </div>
   );
 }

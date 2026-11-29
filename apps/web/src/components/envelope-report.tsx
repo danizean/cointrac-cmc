@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AlertCircle, ArrowUpRight, ShieldCheck } from "lucide-react";
+import { disclaimerContextForTool } from "@/lib/disclaimers";
 import {
   formatCompactQuoteCurrency,
   formatInteger,
@@ -18,6 +19,7 @@ import {
 import type {
   AnalyzeAssetData,
   AnalyzeMomentumData,
+  AnomalyHit,
   CompareAssetsData,
   DerivativesAnalysisData,
   DetectAnomaliesData,
@@ -31,11 +33,13 @@ import type {
 import { useAppPreferences } from "./app-preferences";
 import { CoinLogo } from "./coin-logo";
 import { SectorRotationChart } from "./sector-rotation-chart";
+import { TradingDisclaimer } from "./trading-disclaimer";
 import {
   AnomalyDirectionBadge,
   DataModeBadge,
   explainEvidenceStatus,
   FreshnessBadge,
+  MarketQualityBadge,
   MultiHorizonRiskBadge,
   RegimeBadge,
   RotationBadge,
@@ -62,12 +66,12 @@ function MetricTile({
       ? Math.max(0, Math.min(100, barPct))
       : null;
   return (
-    <div className="ct-surface-card flex flex-col justify-between rounded-[14px] p-4 transition-colors hover:border-border-strong">
-      <div>
-        <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
+    <div className="ct-surface-card flex min-w-0 flex-col justify-between rounded-[14px] p-3.5 transition-colors hover:border-border-strong sm:p-4">
+      <div className="min-w-0">
+        <p className="truncate font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
           {label}
         </p>
-        <p className={`mt-1.5 font-mono text-xl font-semibold tabular-nums ${toneClass}`}>
+        <p className={`mt-1.5 break-words font-mono text-base font-semibold tabular-nums sm:text-xl ${toneClass}`}>
           {value}
         </p>
       </div>
@@ -102,6 +106,79 @@ function LimitationsBox({ limitations }: { limitations: string[] }) {
   );
 }
 
+function AnomalyOutliersTable({
+  title,
+  titleClass,
+  valueHeader,
+  madClass,
+  rows,
+  formatValue,
+  valueToneClass,
+}: {
+  title: string;
+  titleClass: string;
+  valueHeader: string;
+  madClass: string;
+  rows: AnomalyHit[];
+  formatValue: (value: number | null) => string;
+  valueToneClass?: (value: number | null) => string;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-border">
+      <p className={`border-b border-border bg-card-elevated/70 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider ${titleClass}`}>
+        {title}
+      </p>
+      <table className="w-full text-left font-mono text-xs tabular-nums">
+        <thead>
+          <tr className="border-b border-border text-[11px] text-muted-foreground">
+            <th className="sticky left-0 z-10 bg-card px-3 py-2 sm:px-3.5">Symbol</th>
+            <th className="px-3.5 py-2 text-right whitespace-nowrap">{valueHeader}</th>
+            <th className="px-3.5 py-2 text-right whitespace-nowrap">Z-Score</th>
+            <th className="px-3.5 py-2 text-right whitespace-nowrap">Mod Z (MAD)</th>
+            <th className="px-3.5 py-2 whitespace-nowrap">Direction</th>
+            <th className="px-3.5 py-2 whitespace-nowrap">Market Quality</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {rows.map((hit) => (
+            <tr key={`${hit.symbol}-${hit.metric}`} className="hover:bg-card-elevated/50">
+              <td className="sticky left-0 z-10 bg-card px-3 py-2 font-bold whitespace-nowrap sm:px-3.5">
+                <Link
+                  href={`/app/assets?symbol=${encodeURIComponent(hit.symbol)}`}
+                  className="group inline-flex items-center gap-2 hover:text-link"
+                >
+                  <CoinLogo cmcId={hit.cmc_id} symbol={hit.symbol} size="sm" />
+                  <span>{hit.symbol}</span>
+                  <ArrowUpRight
+                    className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100"
+                    aria-hidden="true"
+                  />
+                </Link>
+              </td>
+              <td className={`px-3.5 py-2 text-right whitespace-nowrap ${valueToneClass ? valueToneClass(hit.value) : ""}`}>
+                {formatValue(hit.value)}
+              </td>
+              <td className="px-3.5 py-2 text-right whitespace-nowrap">
+                {formatNumber(hit.z_score)}
+              </td>
+              <td className={`px-3.5 py-2 text-right font-bold whitespace-nowrap ${madClass}`}>
+                {formatNumber(hit.modified_z_score)}
+              </td>
+              <td className="px-3.5 py-2 whitespace-nowrap">
+                <AnomalyDirectionBadge direction={hit.direction} />
+              </td>
+              <td className="px-3.5 py-2 whitespace-nowrap">
+                <MarketQualityBadge quality={hit.market_quality} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function renderToolData(envelope: EvidenceEnvelope) {
   switch (envelope.tool) {
     case "get_market_overview": {
@@ -128,8 +205,8 @@ function renderToolData(envelope: EvidenceEnvelope) {
               : "bg-warning";
 
       return (
-        <div className="space-y-5">
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
             <MetricTile
               label="Total Market Cap"
               value={formatCompactQuoteCurrency(d.total_market_cap, d.quote_currency)}
@@ -141,12 +218,12 @@ function renderToolData(envelope: EvidenceEnvelope) {
               value={formatCompactQuoteCurrency(d.total_volume_24h, d.quote_currency)}
               sub={`Quote: ${d.quote_currency}`}
             />
-            <div className="ct-surface-card flex flex-col justify-between rounded-[14px] p-4 transition-colors hover:border-border-strong">
-              <div>
-                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
+            <div className="ct-surface-card flex min-w-0 flex-col justify-between rounded-[14px] p-3.5 transition-colors hover:border-border-strong sm:p-4">
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[10.5px] font-semibold uppercase tracking-wider text-subtle-foreground">
                   BTC / ETH Dominance
                 </p>
-                <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
+                <p className="mt-1.5 break-words font-mono text-base font-semibold tabular-nums text-foreground sm:text-xl">
                   {`${formatPct(d.btc_dominance, { decimals: 1 })} / ${formatPct(d.eth_dominance, { decimals: 1 })}`}
                 </p>
               </div>
@@ -176,7 +253,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
           </div>
 
           {(d.btc || d.eth || d.sol) && (
-            <div className="grid gap-3.5 sm:grid-cols-3">
+            <div className="grid gap-2.5 sm:grid-cols-3 sm:gap-3.5">
               {[d.btc, d.eth, d.sol]
                 .filter((coin): coin is NonNullable<typeof coin> => coin !== null)
                 .map((coin) => {
@@ -186,7 +263,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <Link
                       key={coin.symbol}
                       href={`/app/assets?symbol=${encodeURIComponent(coin.symbol)}`}
-                      className="ct-surface-card group rounded-[14px] p-4 transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:bg-card-elevated"
+                      className="ct-surface-card group min-w-0 rounded-[14px] p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-border-strong hover:bg-card-elevated sm:p-4"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
@@ -246,7 +323,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                           key={item.symbol}
                           className="transition-colors hover:bg-card-elevated/60"
                         >
-                          <td className="px-4 py-2.5 font-bold text-foreground">
+                          <td className="px-3 py-2 font-bold text-foreground sm:px-4 sm:py-2.5">
                             <Link
                               href={`/app/assets?symbol=${encodeURIComponent(item.symbol)}`}
                               className="inline-flex items-center gap-2 hover:text-link"
@@ -260,10 +337,10 @@ function renderToolData(envelope: EvidenceEnvelope) {
                               <span>{item.symbol}</span>
                             </Link>
                           </td>
-                          <td className="px-4 py-2.5 text-right text-muted-foreground">
+                          <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground sm:px-4 sm:py-2.5">
                             {formatQuoteCurrency(item.price, d.quote_currency)}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-positive">
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-positive sm:px-4 sm:py-2.5">
                             {formatPct(item.percent_change_24h, { signed: true })}
                           </td>
                         </tr>
@@ -285,7 +362,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                           key={item.symbol}
                           className="transition-colors hover:bg-card-elevated/60"
                         >
-                          <td className="px-4 py-2.5 font-bold text-foreground">
+                          <td className="px-3 py-2 font-bold text-foreground sm:px-4 sm:py-2.5">
                             <Link
                               href={`/app/assets?symbol=${encodeURIComponent(item.symbol)}`}
                               className="inline-flex items-center gap-2 hover:text-link"
@@ -299,10 +376,10 @@ function renderToolData(envelope: EvidenceEnvelope) {
                               <span>{item.symbol}</span>
                             </Link>
                           </td>
-                          <td className="px-4 py-2.5 text-right text-muted-foreground">
+                          <td className="whitespace-nowrap px-3 py-2 text-right text-muted-foreground sm:px-4 sm:py-2.5">
                             {formatQuoteCurrency(item.price, d.quote_currency)}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-destructive">
+                          <td className="whitespace-nowrap px-3 py-2 text-right font-semibold text-destructive sm:px-4 sm:py-2.5">
                             {formatPct(item.percent_change_24h, { signed: true })}
                           </td>
                         </tr>
@@ -345,7 +422,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
               </span>
             ) : null}
           </div>
-          <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
             <MetricTile
               label="Total MCap 24h"
               value={formatPct(d.total_mcap_change_24h_pct, { signed: true })}
@@ -391,7 +468,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
               {d.rationale.map((line) => (
                 <span
                   key={line}
-                  className="rounded-[8px] border border-border bg-background/70 px-3 py-1 font-mono text-[11px] text-foreground"
+                  className="max-w-full break-words rounded-[8px] border border-border bg-background/70 px-3 py-1.5 font-mono text-[11px] leading-relaxed text-foreground"
                 >
                   {line}
                 </span>
@@ -414,15 +491,15 @@ function renderToolData(envelope: EvidenceEnvelope) {
           <table className="w-full min-w-[780px] text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-card-elevated/70 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                <th className="px-3.5 py-2.5">Coin</th>
-                <th className="px-3.5 py-2.5 text-right">Market Cap</th>
-                <th className="px-3.5 py-2.5 text-right">Volume 24h</th>
-                <th className="px-3.5 py-2.5 text-right">Vol/MCap</th>
-                <th className="px-3.5 py-2.5 text-right">24h %</th>
-                <th className="px-3.5 py-2.5 text-right">7d %</th>
-                <th className="px-3.5 py-2.5 text-right">RS vs BTC 7d</th>
-                <th className="px-3.5 py-2.5 text-right">Momentum</th>
-                <th className="px-3.5 py-2.5">Horizon Risk</th>
+                <th className="sticky left-0 z-10 bg-card-elevated px-3 py-2.5 sm:px-3.5">Coin</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">Market Cap</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">Volume 24h</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">Vol/MCap</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">24h %</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">7d %</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">RS vs BTC 7d</th>
+                <th className="px-3 py-2.5 text-right sm:px-3.5">Momentum</th>
+                <th className="px-3 py-2.5 sm:px-3.5">Horizon Risk</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border font-mono tabular-nums">
@@ -431,7 +508,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   key={`${row.cmc_id ?? row.symbol}`}
                   className="hover:bg-card-elevated/50"
                 >
-                  <td className="px-3.5 py-2.5 font-bold text-foreground">
+                  <td className="sticky left-0 z-10 bg-card px-3 py-2.5 font-bold text-foreground sm:px-3.5">
                     <Link
                       href={`/app/assets?symbol=${encodeURIComponent(row.symbol)}`}
                       className="group inline-flex items-center gap-2 hover:text-link"
@@ -442,45 +519,45 @@ function renderToolData(envelope: EvidenceEnvelope) {
                         name={row.name}
                         size="sm"
                       />
-                      <span>
+                      <span className="whitespace-nowrap">
                         {row.symbol}
                         {row.name ? (
-                          <span className="ml-1.5 font-sans font-normal text-muted-foreground group-hover:text-link/80">
+                          <span className="ml-1.5 hidden font-sans font-normal text-muted-foreground group-hover:text-link/80 sm:inline">
                             {row.name}
                           </span>
                         ) : null}
                       </span>
-                      <ArrowUpRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+                      <ArrowUpRight className="hidden h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100 sm:inline-block" aria-hidden="true" />
                     </Link>
                   </td>
-                  <td className="px-3.5 py-2.5 text-right">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right sm:px-3.5">
                     {formatCompactQuoteCurrency(row.market_cap, d.quote_currency)}
                   </td>
-                  <td className="px-3.5 py-2.5 text-right">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right sm:px-3.5">
                     {formatCompactQuoteCurrency(row.volume_24h, d.quote_currency)}
                   </td>
-                  <td className="px-3.5 py-2.5 text-right">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right sm:px-3.5">
                     {formatRatio(row.volume_to_mcap)}
                   </td>
                   <td
-                    className={`px-3.5 py-2.5 text-right font-semibold ${pctToneClass(row.percent_change_24h)}`}
+                    className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold sm:px-3.5 ${pctToneClass(row.percent_change_24h)}`}
                   >
                     {formatPct(row.percent_change_24h, { signed: true })}
                   </td>
                   <td
-                    className={`px-3.5 py-2.5 text-right font-semibold ${pctToneClass(row.percent_change_7d)}`}
+                    className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold sm:px-3.5 ${pctToneClass(row.percent_change_7d)}`}
                   >
                     {formatPct(row.percent_change_7d, { signed: true })}
                   </td>
                   <td
-                    className={`px-3.5 py-2.5 text-right font-semibold ${pctToneClass(row.rs_vs_btc_7d)}`}
+                    className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold sm:px-3.5 ${pctToneClass(row.rs_vs_btc_7d)}`}
                   >
                     {formatPct(row.rs_vs_btc_7d, { signed: true })}
                   </td>
-                  <td className="px-3.5 py-2.5 text-right font-bold text-primary">
+                  <td className="whitespace-nowrap px-3 py-2.5 text-right font-bold text-primary sm:px-3.5">
                     {formatNumber(row.composite_momentum_score, 1)}
                   </td>
-                  <td className="px-3.5 py-2.5">
+                  <td className="px-3 py-2.5 sm:px-3.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <MultiHorizonRiskBadge risk={row.multi_horizon_risk} />
                       {row.low_liquidity_flagged ? (
@@ -513,7 +590,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <table className="w-full min-w-[760px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-card-elevated/70 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  <th className="px-3.5 py-2.5">Asset</th>
+                  <th className="sticky left-0 z-10 bg-card-elevated px-3 py-2.5 sm:px-3.5">Asset</th>
                   <th className="px-3.5 py-2.5 text-right">Price</th>
                   <th className="px-3.5 py-2.5 text-right">Vol/MCap</th>
                   <th className="px-3.5 py-2.5 text-right">FDV/MCap</th>
@@ -530,7 +607,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     key={`${asset.cmc_id ?? asset.symbol}`}
                     className="hover:bg-card-elevated/50"
                   >
-                    <td className="px-3.5 py-2.5 font-bold text-foreground">
+                    <td className="sticky left-0 z-10 bg-card px-3 py-2.5 font-bold text-foreground sm:px-3.5">
                       <span className="inline-flex items-center gap-2">
                         <CoinLogo
                           cmcId={asset.cmc_id}
@@ -618,7 +695,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <MetricTile
               label={`${d.symbol} Price`}
               value={formatQuoteCurrency(d.price, d.quote_currency)}
@@ -649,7 +726,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
             <MetricTile
               label="24h / 7d Change"
               value={formatPct(d.percent_change_24h, { signed: true })}
@@ -715,7 +792,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <table className="w-full min-w-[780px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-card-elevated/70 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  <th className="px-3.5 py-2.5">Symbol</th>
+                  <th className="sticky left-0 z-10 bg-card-elevated px-3 py-2.5 sm:px-3.5">Symbol</th>
                   <th className="px-3.5 py-2.5 text-right">1h</th>
                   <th className="px-3.5 py-2.5 text-right">24h</th>
                   <th className="px-3.5 py-2.5 text-right">7d</th>
@@ -729,7 +806,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
               <tbody className="divide-y divide-border font-mono tabular-nums">
                 {d.assets.map((row) => (
                   <tr key={row.symbol} className="hover:bg-card-elevated/50">
-                    <td className="px-3.5 py-2.5 font-bold text-foreground">
+                    <td className="sticky left-0 z-10 bg-card px-3 py-2.5 font-bold text-foreground sm:px-3.5">
                       <span className="inline-flex items-center gap-2">
                         <CoinLogo cmcId={row.cmc_id} symbol={row.symbol} size="sm" />
                         <span>{row.symbol}</span>
@@ -794,124 +871,51 @@ function renderToolData(envelope: EvidenceEnvelope) {
 
     case "detect_market_anomalies": {
       const d = envelope.data as DetectAnomaliesData;
+      const totalHits =
+        d.volume_mcap_outliers.length +
+        d.price_change_outliers.length +
+        d.btc_divergences.length;
       return (
         <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <MetricTile
-              label="Volume/MCap Outliers"
+              label="Vol/MCap"
               value={String(d.volume_mcap_outliers.length)}
             />
             <MetricTile
-              label="Price Change Outliers"
+              label="Price Moves"
               value={String(d.price_change_outliers.length)}
             />
             <MetricTile
-              label="BTC Divergences"
+              label="BTC Diverge"
               value={String(d.btc_divergences.length)}
             />
           </div>
 
-          {d.volume_mcap_outliers.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-border">
-              <p className="border-b border-border bg-card-elevated/70 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">
-                Volume-to-MCap Statistical Outliers
-              </p>
-              <table className="w-full text-left font-mono text-xs tabular-nums">
-                <thead>
-                  <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-3.5 py-2">Symbol</th>
-                    <th className="px-3.5 py-2 text-right">Value</th>
-                    <th className="px-3.5 py-2 text-right">Z-Score</th>
-                    <th className="px-3.5 py-2 text-right">Mod Z (MAD)</th>
-                    <th className="px-3.5 py-2">Direction</th>
-                    <th className="px-3.5 py-2">Market Quality</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {d.volume_mcap_outliers.map((hit) => (
-                    <tr key={`${hit.symbol}-${hit.metric}`} className="hover:bg-card-elevated/50">
-                      <td className="px-3.5 py-2 font-bold">
-                        <Link
-                          href={`/app/assets?symbol=${encodeURIComponent(hit.symbol)}`}
-                          className="group inline-flex items-center gap-2 hover:text-link"
-                        >
-                          <CoinLogo cmcId={hit.cmc_id} symbol={hit.symbol} size="sm" />
-                          <span>{hit.symbol}</span>
-                          <ArrowUpRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
-                        </Link>
-                      </td>
-                      <td className="px-3.5 py-2 text-right">
-                        {formatRatio(hit.value)}
-                      </td>
-                      <td className="px-3.5 py-2 text-right">
-                        {formatNumber(hit.z_score)}
-                      </td>
-                      <td className="px-3.5 py-2 text-right font-bold text-accent">
-                        {formatNumber(hit.modified_z_score)}
-                      </td>
-                      <td className="px-3.5 py-2">
-                        <AnomalyDirectionBadge direction={hit.direction} />
-                      </td>
-                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
-                        {hit.market_quality ?? MISSING}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {totalHits === 0 ? (
+            <div className="rounded-xl border border-border bg-card-elevated/40 px-4 py-6 text-center text-xs text-muted-foreground">
+              No statistical outliers crossed the detection threshold in this scan scope.
             </div>
-          )}
+          ) : null}
 
-          {d.price_change_outliers.length > 0 && (
-            <div className="overflow-x-auto rounded-xl border border-border">
-              <p className="border-b border-border bg-card-elevated/70 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-link">
-                Price Change Statistical Outliers
-              </p>
-              <table className="w-full text-left font-mono text-xs tabular-nums">
-                <thead>
-                  <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-3.5 py-2">Symbol</th>
-                    <th className="px-3.5 py-2 text-right">24h Move</th>
-                    <th className="px-3.5 py-2 text-right">Z-Score</th>
-                    <th className="px-3.5 py-2 text-right">Mod Z (MAD)</th>
-                    <th className="px-3.5 py-2">Direction</th>
-                    <th className="px-3.5 py-2">Market Quality</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {d.price_change_outliers.map((hit) => (
-                    <tr key={`${hit.symbol}-${hit.metric}`} className="hover:bg-card-elevated/50">
-                      <td className="px-3.5 py-2 font-bold">
-                        <Link
-                          href={`/app/assets?symbol=${encodeURIComponent(hit.symbol)}`}
-                          className="group inline-flex items-center gap-2 hover:text-link"
-                        >
-                          <CoinLogo cmcId={hit.cmc_id} symbol={hit.symbol} size="sm" />
-                          <span>{hit.symbol}</span>
-                          <ArrowUpRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
-                        </Link>
-                      </td>
-                      <td className={`px-3.5 py-2 text-right font-semibold ${pctToneClass(hit.value)}`}>
-                        {formatPct(hit.value, { signed: true })}
-                      </td>
-                      <td className="px-3.5 py-2 text-right">
-                        {formatNumber(hit.z_score)}
-                      </td>
-                      <td className="px-3.5 py-2 text-right font-bold text-link">
-                        {formatNumber(hit.modified_z_score)}
-                      </td>
-                      <td className="px-3.5 py-2">
-                        <AnomalyDirectionBadge direction={hit.direction} />
-                      </td>
-                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
-                        {hit.market_quality ?? MISSING}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <AnomalyOutliersTable
+            title="Volume-to-MCap Statistical Outliers"
+            titleClass="text-accent"
+            valueHeader="Value"
+            madClass="text-accent"
+            rows={d.volume_mcap_outliers}
+            formatValue={(v) => formatRatio(v)}
+          />
+
+          <AnomalyOutliersTable
+            title="Price Change Statistical Outliers"
+            titleClass="text-link"
+            valueHeader="24h Move"
+            madClass="text-link"
+            rows={d.price_change_outliers}
+            formatValue={(v) => formatPct(v, { signed: true })}
+            valueToneClass={(v) => `font-semibold ${pctToneClass(v)}`}
+          />
 
           {d.btc_divergences.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-border">
@@ -921,18 +925,18 @@ function renderToolData(envelope: EvidenceEnvelope) {
               <table className="w-full text-left font-mono text-xs tabular-nums">
                 <thead>
                   <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="px-3.5 py-2">Symbol</th>
-                    <th className="px-3.5 py-2 text-right">Asset 24h</th>
-                    <th className="px-3.5 py-2 text-right">BTC 24h</th>
-                    <th className="px-3.5 py-2 text-right">Spread</th>
-                    <th className="px-3.5 py-2">Type</th>
-                    <th className="px-3.5 py-2">Market Quality</th>
+                    <th className="sticky left-0 z-10 bg-card px-3 py-2 sm:px-3.5">Symbol</th>
+                    <th className="px-3.5 py-2 text-right whitespace-nowrap">Asset 24h</th>
+                    <th className="px-3.5 py-2 text-right whitespace-nowrap">BTC 24h</th>
+                    <th className="px-3.5 py-2 text-right whitespace-nowrap">Spread</th>
+                    <th className="px-3.5 py-2 whitespace-nowrap">Type</th>
+                    <th className="px-3.5 py-2 whitespace-nowrap">Market Quality</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {d.btc_divergences.map((div) => (
                     <tr key={div.symbol} className="hover:bg-card-elevated/50">
-                      <td className="px-3.5 py-2 font-bold">
+                      <td className="sticky left-0 z-10 bg-card px-3 py-2 font-bold whitespace-nowrap sm:px-3.5">
                         <Link
                           href={`/app/assets?symbol=${encodeURIComponent(div.symbol)}`}
                           className="group inline-flex items-center gap-2 hover:text-link"
@@ -943,21 +947,21 @@ function renderToolData(envelope: EvidenceEnvelope) {
                         </Link>
                       </td>
                       <td
-                        className={`px-3.5 py-2 text-right font-semibold ${pctToneClass(div.asset_change_24h_pct)}`}
+                        className={`px-3.5 py-2 text-right font-semibold whitespace-nowrap ${pctToneClass(div.asset_change_24h_pct)}`}
                       >
                         {formatPct(div.asset_change_24h_pct, { signed: true })}
                       </td>
-                      <td className="px-3.5 py-2 text-right">
+                      <td className="px-3.5 py-2 text-right whitespace-nowrap">
                         {formatPct(div.btc_change_24h_pct, { signed: true })}
                       </td>
-                      <td className="px-3.5 py-2 text-right font-bold">
+                      <td className="px-3.5 py-2 text-right font-bold whitespace-nowrap">
                         {formatPct(div.divergence_pct, { signed: true })}
                       </td>
-                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
-                        {div.divergence_type ?? MISSING}
+                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground whitespace-nowrap">
+                        {div.divergence_type ? div.divergence_type.replaceAll("_", " ") : MISSING}
                       </td>
-                      <td className="px-3.5 py-2 text-[11px] text-muted-foreground">
-                        {div.market_quality ?? MISSING}
+                      <td className="px-3.5 py-2 whitespace-nowrap">
+                        <MarketQualityBadge quality={div.market_quality} />
                       </td>
                     </tr>
                   ))}
@@ -990,16 +994,16 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <table className="w-full min-w-[840px] text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-card-elevated/70 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-                  <th className="px-3.5 py-2.5">Sector</th>
-                  <th className="px-3.5 py-2.5 text-right">Assets</th>
-                  <th className="px-3.5 py-2.5 text-right">Median 24h</th>
-                  <th className="px-3.5 py-2.5 text-right">Cap-Wt 24h</th>
-                  <th className="px-3.5 py-2.5 text-right">Excess 24h</th>
-                  <th className="px-3.5 py-2.5 text-right">Median 7d</th>
-                  <th className="px-3.5 py-2.5 text-right">Excess 7d</th>
-                  <th className="px-3.5 py-2.5 text-right">Breadth</th>
-                  <th className="px-3.5 py-2.5 text-right">Vol Share</th>
-                  <th className="px-3.5 py-2.5">Signal</th>
+                  <th className="sticky left-0 z-10 bg-card px-3 py-2.5 sm:px-3.5">Sector</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Assets</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Median 24h</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Cap-Wt 24h</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Excess 24h</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Median 7d</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Excess 7d</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Breadth</th>
+                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Vol Share</th>
+                  <th className="px-3.5 py-2.5 whitespace-nowrap">Signal</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border font-mono tabular-nums">
@@ -1012,8 +1016,17 @@ function renderToolData(envelope: EvidenceEnvelope) {
                         : "hover:bg-card-elevated/50"
                     }
                   >
-                    <td className="px-3.5 py-2.5 font-sans font-semibold text-foreground">
-                      {s.display_name}
+                    <td
+                      className={`sticky left-0 z-10 px-3 py-2.5 font-sans font-semibold whitespace-nowrap text-foreground sm:px-3.5 ${
+                        s.sector_slug === "rwa" ? "bg-card-elevated" : "bg-card"
+                      }`}
+                    >
+                      <span>{s.display_name}</span>
+                      {s.sector_slug === "rwa" ? (
+                        <span className="ml-1.5 rounded-full border border-accent/40 bg-accent/15 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-accent">
+                          RWA
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-3.5 py-2.5 text-right">
                       {s.constituent_count}
@@ -1082,17 +1095,17 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   <table className="w-full min-w-[600px] text-left font-mono text-xs tabular-nums">
                     <thead>
                       <tr className="border-b border-border bg-background/60 text-[10.5px] uppercase text-muted-foreground">
-                        <th className="px-3 py-2">Asset</th>
-                        <th className="px-3 py-2">Type</th>
-                        <th className="px-3 py-2 text-right">Price</th>
-                        <th className="px-3 py-2 text-right">Market Cap</th>
-                        <th className="px-3 py-2 text-right">24h Vol</th>
+                        <th className="sticky left-0 z-10 bg-card px-3 py-2">Asset</th>
+                        <th className="px-3 py-2 whitespace-nowrap">Type</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">Price</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">Market Cap</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">24h Vol</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
                       {d.rwa_universe.top_rwa_assets.map((asset, idx) => (
                         <tr key={`${asset.rwa_id ?? asset.symbol ?? idx}`}>
-                          <td className="px-3 py-2 font-semibold text-foreground">
+                          <td className="sticky left-0 z-10 bg-card px-3 py-2 font-semibold whitespace-nowrap text-foreground">
                             {asset.symbol ?? MISSING}
                             {asset.name ? (
                               <span className="ml-1.5 font-sans font-normal text-muted-foreground">
@@ -1142,10 +1155,10 @@ function renderToolData(envelope: EvidenceEnvelope) {
               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
             </Link>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3">
             <MetricTile
               label="Aligned Overlap Days"
-              value={formatInteger(d.overlap_days)}
+              value={d.overlap_days !== null ? formatInteger(d.overlap_days) : UNAVAILABLE}
               sub={`Asset: ${d.symbol}`}
             />
             <MetricTile
@@ -1173,7 +1186,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   ? formatPct(d.max_drawdown * 100, { decimals: 2 })
                   : UNAVAILABLE
               }
-              toneClass="text-destructive"
+              toneClass={d.max_drawdown !== null ? "text-destructive" : "text-muted-foreground"}
             />
             <MetricTile
               label="Beta vs BTC"
@@ -1215,13 +1228,28 @@ function renderToolData(envelope: EvidenceEnvelope) {
               <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
             </Link>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3">
             <MetricTile
               label="Funding Rate (Agg)"
               value={
                 d.funding_rate !== null
-                  ? formatPct(d.funding_rate * 100, { decimals: 4 })
+                  ? formatPct(d.funding_rate * 100, { signed: true, decimals: 4 })
                   : UNAVAILABLE
+              }
+              toneClass={
+                d.funding_rate === null
+                  ? "text-foreground"
+                  : d.funding_rate > 0
+                    ? "text-positive"
+                    : d.funding_rate < 0
+                      ? "text-warning"
+                      : "text-foreground"
+              }
+              sub={
+                d.funding_observations_count !== undefined &&
+                d.funding_observations_count !== null
+                  ? `${formatInteger(d.funding_observations_count)} pair quote(s) below; intervals differ across venues`
+                  : undefined
               }
             />
             <MetricTile
@@ -1234,7 +1262,14 @@ function renderToolData(envelope: EvidenceEnvelope) {
               sub={
                 d.open_interest_pairs_included !== undefined &&
                 d.open_interest_pairs_included !== null
-                  ? `Subset of ${formatInteger(d.open_interest_pairs_included)} valid OI pairs (not full market)`
+                  ? `Subset of ${formatInteger(d.open_interest_pairs_included)} valid OI pairs${
+                      d.venue_count !== undefined &&
+                      d.venue_count !== null &&
+                      d.top1_venue_oi_share_pct !== undefined &&
+                      d.top1_venue_oi_share_pct !== null
+                        ? ` · ${formatInteger(d.venue_count)} venues (top1 ${formatPct(d.top1_venue_oi_share_pct, { decimals: 1 })}${d.venue_hhi !== undefined && d.venue_hhi !== null ? `, HHI ${formatNumber(d.venue_hhi, 0)}` : ""})`
+                        : " (not full market)"
+                    }`
                   : "Subset of sampled pairs; not full-market OI"
               }
             />
@@ -1287,7 +1322,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             d.raw_source_open_interest !== undefined ||
             d.timestamp_warning) ? (
             <div className="space-y-2.5">
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3">
                 <MetricTile
                   label="OI Without CMC Exclusions"
                   value={
@@ -1359,46 +1394,65 @@ function renderToolData(envelope: EvidenceEnvelope) {
               <table className="w-full min-w-[780px] text-left font-mono text-xs tabular-nums">
                 <thead>
                   <tr className="border-b border-border text-[10.5px] uppercase text-muted-foreground">
-                    <th className="px-3 py-2">Exchange</th>
-                    <th className="px-3 py-2">Pair</th>
-                    <th className="px-3 py-2">Quote</th>
-                    <th className="px-3 py-2 text-right">Open Interest</th>
-                    <th className="px-3 py-2 text-right">Volume 24h</th>
-                    <th className="px-3 py-2 text-right">Funding</th>
-                    <th className="px-3 py-2">Flags</th>
+                    <th className="sticky left-0 z-10 bg-card px-3 py-2">Exchange</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Pair</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Quote</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">Open Interest</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">Volume 24h</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">Funding</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Flags</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {d.market_pairs.map((pair, idx) => (
-                    <tr key={`${pair.market_id ?? pair.market_pair_symbol ?? idx}`}>
-                      <td className="px-3 py-2 font-sans font-medium text-foreground">
-                        {pair.exchange_name ?? MISSING}
-                      </td>
-                      <td className="px-3 py-2">{pair.market_pair_symbol ?? MISSING}</td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {pair.quote_currency ?? MISSING}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {formatCompactQuoteCurrency(pair.open_interest, d.quote_currency)}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {formatCompactQuoteCurrency(pair.volume_24h, d.quote_currency)}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {pair.funding_rate !== null
-                          ? formatPct(pair.funding_rate * 100, { decimals: 4 })
-                          : MISSING}
-                      </td>
-                      <td className="px-3 py-2 text-[11px] text-muted-foreground">
-                        {[
-                          pair.outlier_detected ? "outlier" : null,
-                          ...pair.exclusions,
-                        ]
-                          .filter(Boolean)
-                          .join(", ") || "included"}
-                      </td>
-                    </tr>
-                  ))}
+                  {d.market_pairs.map((pair, idx) => {
+                    const flags = [
+                      pair.outlier_detected ? "outlier" : null,
+                      ...pair.exclusions,
+                    ].filter(Boolean);
+                    return (
+                      <tr key={`${pair.market_id ?? pair.market_pair_symbol ?? idx}`} className="hover:bg-card-elevated/50">
+                        <td className="sticky left-0 z-10 bg-card px-3 py-2 font-sans font-medium whitespace-nowrap text-foreground">
+                          {pair.exchange_name ?? MISSING}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {pair.market_pair_symbol ?? MISSING}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
+                          {pair.quote_currency ?? MISSING}
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {formatCompactQuoteCurrency(pair.open_interest, d.quote_currency)}
+                        </td>
+                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                          {formatCompactQuoteCurrency(pair.volume_24h, d.quote_currency)}
+                        </td>
+                        <td
+                          className={`px-3 py-2 text-right whitespace-nowrap ${
+                            pair.funding_rate === null
+                              ? "text-muted-foreground"
+                              : pair.funding_rate > 0
+                                ? "text-positive"
+                                : pair.funding_rate < 0
+                                  ? "text-warning"
+                                  : ""
+                          }`}
+                        >
+                          {pair.funding_rate !== null
+                            ? formatPct(pair.funding_rate * 100, { signed: true, decimals: 4 })
+                            : MISSING}
+                        </td>
+                        <td className="px-3 py-2 text-[11px] whitespace-nowrap">
+                          {flags.length > 0 ? (
+                            <span className="inline-flex rounded-full border border-warning/40 bg-warning-soft/50 px-2 py-0.5 text-[10px] font-medium text-warning">
+                              {flags.join(", ")}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">included</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1517,7 +1571,7 @@ export function EnvelopeFormattedReport({
   const evidenceHref = `${inWorkspace ? "/app/evidence" : "/evidence"}?id=${encodeURIComponent(envelope.evidence.evidence_id)}`;
 
   return (
-    <article className="ct-surface-featured space-y-5 rounded-[18px] p-5 sm:p-6">
+    <article className="ct-surface-featured min-w-0 space-y-4 rounded-[16px] p-3.5 sm:space-y-5 sm:rounded-[18px] sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1562,6 +1616,12 @@ export function EnvelopeFormattedReport({
       ) : null}
 
       {renderToolData(envelope)}
+
+      <TradingDisclaimer
+        variant="compact"
+        context={disclaimerContextForTool(envelope.tool)}
+        expandable
+      />
 
       <details className="rounded-xl border border-border bg-background/50 px-3.5 py-2.5 text-xs">
         <summary className="cursor-pointer font-mono text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground">
@@ -1656,7 +1716,7 @@ export function EnvelopeEvidenceView({
   const sourceEntries = Object.entries(evidence.source_timestamps);
 
   return (
-    <article className="ct-surface-featured space-y-5 rounded-[18px] p-5 sm:p-6">
+    <article className="ct-surface-featured min-w-0 space-y-4 rounded-[16px] p-3.5 sm:space-y-5 sm:rounded-[18px] sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-mono text-sm font-bold text-foreground">

@@ -62,8 +62,8 @@ export const WORKSPACE_NAV_ITEMS: ReadonlyArray<WorkspaceNavItem> = [
     href: "/app/ai",
     label: { en: "CoinTrac AI", id: "CoinTrac AI" },
     description: {
-      en: "Precision Muse Spark 1.3 market analyst with live tool calling & evidence",
-      id: "Analis AI Muse Spark 1.3 presisi dengan tool calling langsung & bukti data",
+      en: "Precision AI market analyst with live tool calling & evidence",
+      id: "Analis AI pasar presisi dengan tool calling langsung & bukti data",
     },
   },
   {

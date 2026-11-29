@@ -2,7 +2,7 @@
 
 import { Check, Copy, Play, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { TOOL_CATALOG } from "@/lib/catalog";
+import { publicMcpUrl, publicOpenApiDocsUrl, TOOL_CATALOG } from "@/lib/catalog";
 import type { Locale } from "@/lib/i18n";
 import type { ToolName } from "@/lib/types";
 
@@ -47,8 +47,10 @@ const TOOL_SCHEMA_PREVIEW: Partial<Record<ToolName, ResponseField[]>> = {
 
 function buildCopyText(tab: ConsoleTab, toolName: ToolName): string {
   const tool = TOOL_CATALOG.find((item) => item.name === toolName) ?? TOOL_CATALOG[0];
+  const mcpUrl = publicMcpUrl();
+  const apiBase = publicOpenApiDocsUrl().replace(/\/docs$/, "");
   if (tab === "mcp") {
-    return `POST https://mcp.cointrac.xyz/mcp
+    return `POST ${mcpUrl}
 Authorization: Bearer <oauth_access_token>
 Content-Type: application/json
 
@@ -63,7 +65,7 @@ Content-Type: application/json
 }`;
   }
   if (tab === "rest") {
-    return `curl -X ${tool.method} https://api.cointrac.xyz${tool.restPath} \\
+    return `curl -X ${tool.method} ${apiBase}${tool.restPath} \\
   -H "x-cointrac-key: ct_live_..." \\
   -H "Accept: application/json"`;
   }
@@ -106,6 +108,9 @@ export function HeroConsole({ locale }: { locale: Locale }) {
   }, [paused]);
 
   const activeTool = TOOL_CATALOG.find((item) => item.name === selectedTool) ?? TOOL_CATALOG[0];
+  const mcpUrl = publicMcpUrl();
+  const apiBase = publicOpenApiDocsUrl().replace(/\/docs$/, "");
+  const endpointHost = tab === "mcp" ? mcpUrl.replace(/^https?:\/\//, "") : apiBase.replace(/^https?:\/\//, "");
   const fields: ResponseField[] =
     TOOL_SCHEMA_PREVIEW[selectedTool] ?? TOOL_SCHEMA_PREVIEW.analyze_market_regime ?? [];
   const copyText = buildCopyText(tab, selectedTool);
@@ -141,25 +146,25 @@ export function HeroConsole({ locale }: { locale: Locale }) {
       className="ct-surface-featured ct-enter-delay-2 relative w-full min-w-0 overflow-hidden rounded-[18px]"
     >
       {/* Window Header + Fixed-Width Status Pill */}
-      <div className="flex h-12 items-center justify-between gap-3 border-b border-border bg-[#080B12] px-4">
+      <div className="flex h-12 items-center justify-between gap-2 border-b border-border bg-card-elevated/80 px-3.5 sm:gap-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Terminal className="h-3.5 w-3.5 shrink-0 text-link" aria-hidden="true" />
-          <span className="truncate font-mono text-[11px] font-medium text-[#A6B1C2]">
-            {tab === "mcp" ? "mcp.cointrac.xyz/mcp" : "api.cointrac.xyz"}
+          <span className="truncate font-mono text-[11px] font-medium text-muted-foreground">
+            {endpointHost}
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           <span
-            className={`inline-flex h-6 min-w-[156px] items-center justify-center gap-1.5 rounded-full border px-2.5 font-mono text-[10.5px] font-medium transition-all duration-300 ${
+            className={`inline-flex h-6 min-w-[132px] items-center justify-center gap-1.5 rounded-full border px-2.5 font-mono text-[10.5px] font-medium transition-all duration-300 sm:min-w-[156px] ${
               phase === "ready"
                 ? "border-positive/35 bg-positive-soft text-positive"
-                : "border-primary/40 bg-primary/12 text-[#75A8FF]"
+                : "border-primary/40 bg-primary/12 text-link"
             }`}
           >
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-300 ${
-                phase === "ready" ? "bg-positive" : "animate-pulse bg-[#75A8FF]"
+                phase === "ready" ? "bg-positive" : "animate-pulse bg-primary"
               }`}
               aria-hidden="true"
             />
@@ -175,7 +180,7 @@ export function HeroConsole({ locale }: { locale: Locale }) {
             }}
             aria-label={locale === "id" ? "Putar ulang animasi request" : "Replay request"}
             title={locale === "id" ? "Jalankan ulang" : "Replay"}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] border border-[#202A3A] bg-[#0D111B] text-[#A6B1C2] transition-colors hover:border-[#2C3A50] hover:text-white"
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] border border-border bg-background text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
           >
             <Play className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -184,7 +189,7 @@ export function HeroConsole({ locale }: { locale: Locale }) {
             type="button"
             onClick={() => void handleCopy()}
             aria-label={locale === "id" ? "Salin contoh" : "Copy snippet"}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] border border-[#202A3A] bg-[#0D111B] text-[#A6B1C2] transition-colors hover:border-[#2C3A50] hover:text-white"
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[7px] border border-border bg-background text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
@@ -261,7 +266,7 @@ export function HeroConsole({ locale }: { locale: Locale }) {
       </div>
 
       {/* Tool Selector Pills */}
-      <div className="flex flex-wrap gap-1.5 border-b border-border px-4 py-2.5">
+      <div className="flex max-w-full items-center gap-1.5 overflow-x-auto border-b border-border px-4 py-2.5 sm:flex-wrap">
         {FEATURED_TOOLS.map((name) => {
           const active = selectedTool === name;
           return (
@@ -273,7 +278,7 @@ export function HeroConsole({ locale }: { locale: Locale }) {
                 setPhase("sending");
                 setSelectedTool(name);
               }}
-              className={`cursor-pointer rounded-[7px] border px-2.5 py-1 font-mono text-[11px] transition-all duration-200 ${
+              className={`min-h-8 shrink-0 cursor-pointer whitespace-nowrap rounded-[7px] border px-2.5 py-1 font-mono text-[11px] transition-all duration-200 sm:min-h-7 ${
                 active
                   ? "border-primary/50 bg-primary/12 text-link"
                   : "border-border bg-background/40 text-muted-foreground hover:border-border-strong hover:text-foreground"
@@ -317,13 +322,13 @@ export function HeroConsole({ locale }: { locale: Locale }) {
             {tab === "mcp"
               ? `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"${selectedTool}"}}`
               : tab === "rest"
-                ? `curl -X ${activeTool.method} https://api.cointrac.xyz${activeTool.restPath} -H "x-cointrac-key: ..."`
+                ? `curl -X ${activeTool.method} ${apiBase}${activeTool.restPath} -H "x-cointrac-key: ..."`
                 : `// Standard EvidenceEnvelope[T] returned across REST and MCP`}
           </p>
         </div>
 
         {/* Fixed-Height Response Stage with Smooth Crossfade */}
-        <div className="relative mt-3 h-[196px] overflow-hidden rounded-[10px] border border-border/80 bg-[#080B12]/75 px-3.5 py-3">
+        <div className="relative mt-3 h-[196px] overflow-hidden rounded-[10px] border border-border/80 bg-card/85 px-3.5 py-3">
           {/* Loading / Computing Overlay */}
           <div
             aria-hidden={phase === "ready"}
@@ -378,13 +383,13 @@ export function HeroConsole({ locale }: { locale: Locale }) {
                 field.tone === "positive"
                   ? "text-positive"
                   : field.tone === "link"
-                    ? "text-[#75A8FF]"
+                    ? "text-link"
                     : field.tone === "warning"
                       ? "text-warning"
                       : "text-muted-foreground";
               return (
                 <p key={field.key} className={`${stagger} truncate pl-3 text-[11.5px]`}>
-                  <span className="text-[#A6B1C2]">&quot;{field.key}&quot;</span>
+                  <span className="text-foreground">&quot;{field.key}&quot;</span>
                   <span className="text-subtle-foreground">: </span>
                   <span className={valClass}>{field.value}</span>
                   {idx < fields.length - 1 ? (

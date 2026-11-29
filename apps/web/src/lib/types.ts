@@ -517,6 +517,12 @@ export interface DerivativesAnalysisData {
   venues_timestamp?: string | null;
   venues_vs_pairs_skew_minutes?: number | null;
   timestamp_warning?: string | null;
+  venue_count?: number | null;
+  top1_venue_oi_share_pct?: number | null;
+  top3_venue_oi_share_pct?: number | null;
+  venue_hhi?: number | null;
+  funding_observations_count?: number | null;
+  funding_missing_count?: number | null;
   market_pairs?: DerivativePairObservation[];
   market_wide_liquidations?: MarketWideLiquidationsContext | null;
   derivatives_venues?: DerivativesVenuesContext | null;

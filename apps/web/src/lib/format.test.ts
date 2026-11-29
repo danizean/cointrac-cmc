@@ -12,8 +12,11 @@ import {
   formatCompactQuoteCurrency,
   formatCompactUsd,
   formatDurationMs,
+  formatGroupedDigits,
+  formatGroupedInteger,
   formatInteger,
   formatNumber,
+  parseGroupedDigits,
   formatPct,
   formatQuoteCurrency,
   formatRatio,
@@ -37,6 +40,16 @@ describe("format helpers preserve missing market values", () => {
     }
     assert.equal(formatUtc(null), MISSING);
     assert.equal(formatUtc(undefined), MISSING);
+  });
+
+  it("groups large integers with locale separators", () => {
+    assert.equal(formatGroupedInteger(1_000_000, "id"), "1.000.000");
+    assert.equal(formatGroupedInteger(1_000_000, "en"), "1,000,000");
+    assert.equal(formatGroupedInteger(null, "id"), MISSING);
+    assert.equal(parseGroupedDigits("1.000.000"), "1000000");
+    assert.equal(parseGroupedDigits("1,000,000"), "1000000");
+    assert.equal(formatGroupedDigits("1000000", "id"), "1.000.000");
+    assert.equal(formatGroupedDigits("", "id"), "");
   });
 
   it("formats signed percentages and timestamps predictably", () => {

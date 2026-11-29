@@ -56,6 +56,15 @@ export function MarketDesk() {
   const [liveEnvelopes, setLiveEnvelopes] = useState<EvidenceEnvelope[] | null>(null);
   const [liveCachedAt, setLiveCachedAt] = useState<number | null>(null);
   const initialized = useRef(false);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const mode = modeOverride ?? lastCached?.value.mode ?? "both";
   const quote = quoteOverride ?? lastCached?.value.quote ?? "USD";
@@ -67,12 +76,29 @@ export function MarketDesk() {
       const activeMode = overrides?.mode ?? mode;
       const activeQuote = (overrides?.quote ?? quote).trim().toUpperCase() || "USD";
       const tools = MODE_OPTIONS.find((item) => item.id === activeMode)?.tools ?? MODE_OPTIONS[0].tools;
+      const reqSeq = ++requestSeqRef.current;
 
       setRunning(true);
       setError(null);
+
+      const slots: Array<EvidenceEnvelope | null> = tools.map(() => null);
       const results = await Promise.all(
-        tools.map((tool) => runIntelligenceTool(tool, { quote_currency: activeQuote })),
+        tools.map((tool, index) =>
+          runIntelligenceTool(tool, { quote_currency: activeQuote }).then((result) => {
+            if (!mountedRef.current || requestSeqRef.current !== reqSeq) return result;
+            if (result.ok) {
+              slots[index] = result.data;
+              const partial = slots.filter((item): item is EvidenceEnvelope => item !== null);
+              if (partial.length > 0) {
+                setLiveEnvelopes(partial);
+              }
+            }
+            return result;
+          }),
+        ),
       );
+
+      if (!mountedRef.current || requestSeqRef.current !== reqSeq) return;
       setRunning(false);
 
       const next = results.flatMap((result) => (result.ok ? [result.data] : []));
@@ -110,20 +136,31 @@ export function MarketDesk() {
     void Promise.resolve().then(() => void run());
   }, [run]);
 
-  function handleSelectMode(nextMode: MarketViewMode) {
-    setModeOverride(nextMode);
-    const cached = readDeskCache<MarketCachedPayload>(`market:${quote}:${nextMode}`);
+  function activateCachedOrRun(nextMode: MarketViewMode, nextQuote: string) {
+    const cached = readDeskCache<MarketCachedPayload>(`market:${nextQuote}:${nextMode}`);
     if (cached && cached.value.envelopes.length > 0) {
+      requestSeqRef.current += 1;
+      setRunning(false);
       setLiveEnvelopes(cached.value.envelopes);
       setLiveCachedAt(cached.cachedAt);
       setError(null);
       return;
     }
-    if (!running) void run({ mode: nextMode });
+    if (!running) void run({ mode: nextMode, quote: nextQuote });
+  }
+
+  function handleSelectMode(nextMode: MarketViewMode) {
+    setModeOverride(nextMode);
+    activateCachedOrRun(nextMode, quote);
+  }
+
+  function handleSelectQuote(nextQuote: string) {
+    setQuoteOverride(nextQuote);
+    activateCachedOrRun(mode, nextQuote);
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       <PageHeader
         title={NAV_LABELS[locale].market}
         description={copy.marketBody}
@@ -131,16 +168,13 @@ export function MarketDesk() {
           <DeskHeaderActions
             quote={quote}
             running={running}
-            onSelectQuote={(nextQuote) => {
-              setQuoteOverride(nextQuote);
-              if (!running) void run({ quote: nextQuote });
-            }}
+            onSelectQuote={handleSelectQuote}
             onRefresh={() => void run()}
           />
         }
       />
 
-      <div className="ct-surface-featured flex flex-wrap items-center justify-between gap-3 rounded-[16px] px-4 py-3.5 sm:px-5">
+      <div className="ct-surface-featured flex flex-col gap-2.5 rounded-[16px] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5 sm:py-3.5">
         <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-subtle-foreground">
           {locale === "id" ? "Tampilan Pasar" : "Market View"}
         </span>
@@ -156,9 +190,10 @@ export function MarketDesk() {
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={active}
                 disabled={running}
                 onClick={() => handleSelectMode(opt.id)}
-                className={`min-h-8 cursor-pointer rounded-full border px-3.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                className={`min-h-9 cursor-pointer rounded-full border px-3.5 font-mono text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
                   active
                     ? "border-primary/50 bg-primary/14 text-link"
                     : "border-border bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"

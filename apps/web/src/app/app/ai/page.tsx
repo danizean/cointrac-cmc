@@ -6,7 +6,7 @@ import { CoinTracAIConsole } from "@/components/workspace/cointrac-ai-console";
 export const metadata: Metadata = {
   title: "CoinTrac AI",
   description:
-    "Precision crypto market intelligence analyst powered by Meta Muse Spark 1.3 with deterministic tool calling and evidence citations.",
+    "Precision crypto market intelligence analyst powered by CoinTrac with deterministic tool calling and evidence citations.",
 };
 
 export default function CoinTracAIPage() {

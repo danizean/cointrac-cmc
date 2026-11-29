@@ -339,6 +339,12 @@ class ParsedDerivatives:
     earliest_pair_timestamp: str | None = None
     latest_pair_timestamp: str | None = None
     pair_timestamp_spread_seconds: float | None = None
+    venue_count: int | None = None
+    top1_venue_oi_share_pct: float | None = None
+    top3_venue_oi_share_pct: float | None = None
+    venue_hhi: float | None = None
+    funding_observations_count: int | None = None
+    funding_missing_count: int | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -988,6 +994,42 @@ def parse_derivatives_pairs(
             f"Excluded {spot_excluded} spot-category listing(s) from derivatives OI aggregation."
         )
 
+    venue_oi_totals: dict[str, float] = {}
+    if oi_sum > 0.0:
+        for pair_idx, obs in enumerate(observations):
+            if obs.get("included_in_open_interest") is not True:
+                continue
+            pair_oi = obs.get("open_interest")
+            if not isinstance(pair_oi, float) or pair_oi <= 0.0:
+                continue
+            ex_id = obs.get("exchange_id")
+            ex_name_val = obs.get("exchange_name") or obs.get("exchange_slug")
+            v_key = (
+                f"id:{ex_id}"
+                if isinstance(ex_id, int)
+                else (
+                    f"name:{str(ex_name_val).strip().lower()}"
+                    if isinstance(ex_name_val, str) and ex_name_val.strip()
+                    else f"pair:{pair_idx}"
+                )
+            )
+            venue_oi_totals[v_key] = venue_oi_totals.get(v_key, 0.0) + pair_oi
+
+    venue_shares = sorted(
+        (val / oi_sum for val in venue_oi_totals.values() if oi_sum > 0.0 and val > 0.0),
+        reverse=True,
+    )
+    venue_count = len(venue_shares) if venue_shares else (0 if observations else None)
+    top1_share_pct = round(100.0 * venue_shares[0], 2) if venue_shares else None
+    top3_share_pct = round(100.0 * sum(venue_shares[:3]), 2) if venue_shares else None
+    venue_hhi = (
+        round(sum((share * 100.0) ** 2 for share in venue_shares), 1)
+        if venue_shares
+        else None
+    )
+    funding_obs_count = funding_pair_count
+    funding_miss_count = max(0, len(observations) - funding_pair_count)
+
     return ParsedDerivatives(
         funding_rate=None,
         open_interest=oi_sum if oi_included > 0 else None,
@@ -1016,6 +1058,12 @@ def parse_derivatives_pairs(
         earliest_pair_timestamp=earliest_pair_iso,
         latest_pair_timestamp=latest_pair_iso,
         pair_timestamp_spread_seconds=pair_spread_sec,
+        venue_count=venue_count,
+        top1_venue_oi_share_pct=top1_share_pct,
+        top3_venue_oi_share_pct=top3_share_pct,
+        venue_hhi=venue_hhi,
+        funding_observations_count=funding_obs_count,
+        funding_missing_count=funding_miss_count,
         warnings=warnings,
     )
 

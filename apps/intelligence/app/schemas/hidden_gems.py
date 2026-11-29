@@ -108,6 +108,33 @@ class CandidateSummary(StrictModel):
     rs_btc_7d_arithmetic_pp: float | None = None
     raw_score: float | None = None
     adjusted_score: float | None = None
+    momentum_score: float | None = Field(
+        default=None,
+        description=(
+            "Directional price momentum and relative-strength subscore (0-100), "
+            "separate from liquidity."
+        ),
+    )
+    tradeability_score: float | None = Field(
+        default=None,
+        description=(
+            "Reported market-quality and turnover subscore (0-100); reflects reported "
+            "exchange liquidity rather than live order-book depth."
+        ),
+    )
+    risk_score: float | None = Field(
+        default=None,
+        description=(
+            "Observed risk exposure score (0=lowest observed risk, 100=highest observed risk)."
+        ),
+    )
+    decision_band: str | None = Field(
+        default=None,
+        description=(
+            "Dimension-aware readiness classification separating momentum from "
+            "tradeability and risk."
+        ),
+    )
     valid_weight_coverage: float
     confidence_level: str
     data_confidence: float

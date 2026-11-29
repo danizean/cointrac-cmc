@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, Copy, Globe, LogOut, RefreshCw, ShieldCheck, User } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Check, Copy, Globe, LogOut, Moon, RefreshCw, ShieldCheck, Sun, User } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { StatusIndicator } from "@/components/status-badges";
 import {
@@ -18,22 +18,26 @@ import {
   updateMyDisplayName,
   type AuthProfilePayload,
 } from "@/lib/control-plane-api";
+import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
-function formatUtcTimestamp(iso: string | null | undefined): string {
-  if (!iso) return "Unavailable";
+const PROFILE_CACHE_KEY = "control-plane:profile";
+
+function formatUtcTimestamp(iso: string | null | undefined, unavailableLabel: string): string {
+  if (!iso) return unavailableLabel;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
   return parsed.toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
 
 export function SettingsConsole() {
-  const { locale, setLocale } = useAppPreferences();
+  const { locale, setLocale, theme, setTheme } = useAppPreferences();
   const isId = locale === "id";
   const { pushToast } = useToast();
+  const cachedProfile = useDeskCache<AuthProfilePayload>(PROFILE_CACHE_KEY);
 
-  const [profile, setProfile] = useState<AuthProfilePayload | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [liveProfile, setLiveProfile] = useState<AuthProfilePayload | null>(null);
+  const [displayNameDraft, setDisplayNameDraft] = useState<string | null>(null);
+  const [initialFetchDone, setInitialFetchDone] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
 
@@ -41,14 +45,23 @@ export function SettingsConsole() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
 
+  const mountedRef = useRef(true);
+  const seqRef = useRef(0);
+  const initializedRef = useRef(false);
+
+  const profile = liveProfile ?? cachedProfile?.value ?? null;
+  const displayName = displayNameDraft ?? profile?.display_name ?? "";
+  const loading = !initialFetchDone && profile === null;
+
   const loadProfile = useCallback(
     async (isManual: boolean) => {
+      const seq = ++seqRef.current;
       if (isManual) setRefreshing(true);
-      else setLoading(true);
       setLoadError(null);
 
       const res = await fetchMyProfile();
-      setLoading(false);
+      if (!mountedRef.current || seqRef.current !== seq) return;
+      setInitialFetchDone(true);
       setRefreshing(false);
       if (!res.ok) {
         setLoadError({ status: res.status, message: res.message });
@@ -57,32 +70,25 @@ export function SettingsConsole() {
         }
         return;
       }
-      setProfile(res.data);
-      setDisplayName(res.data.display_name ?? "");
+      setLiveProfile(res.data);
+      writeDeskCache(PROFILE_CACHE_KEY, res.data);
       if (isManual) {
-        pushToast("Account profile refreshed.", "info");
+        pushToast(isId ? "Profil akun diperbarui." : "Account profile refreshed.", "info");
       }
     },
-    [pushToast],
+    [isId, pushToast],
   );
 
   useEffect(() => {
-    let active = true;
-    void (async () => {
-      const res = await fetchMyProfile();
-      if (!active) return;
-      setLoading(false);
-      if (!res.ok) {
-        setLoadError({ status: res.status, message: res.message });
-        return;
-      }
-      setProfile(res.data);
-      setDisplayName(res.data.display_name ?? "");
-    })();
+    mountedRef.current = true;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      void Promise.resolve().then(() => void loadProfile(false));
+    }
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
-  }, []);
+  }, [loadProfile]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,16 +97,23 @@ export function SettingsConsole() {
 
     const cleaned = displayName.trim();
     if (!cleaned) {
-      setSaveError("Display name cannot be empty.");
+      setSaveError(
+        isId ? "Nama tampilan tidak boleh kosong." : "Display name cannot be empty.",
+      );
       return;
     }
     if (cleaned.length > 80) {
-      setSaveError("Display name must be 80 characters or fewer.");
+      setSaveError(
+        isId
+          ? "Nama tampilan maksimal 80 karakter."
+          : "Display name must be 80 characters or fewer.",
+      );
       return;
     }
 
     setSaving(true);
     const res = await updateMyDisplayName(cleaned);
+    if (!mountedRef.current) return;
     setSaving(false);
 
     if (!res.ok) {
@@ -109,9 +122,10 @@ export function SettingsConsole() {
       return;
     }
 
-    setProfile(res.data);
-    setDisplayName(res.data.display_name ?? cleaned);
-    pushToast("Display name updated.", "success");
+    setLiveProfile(res.data);
+    writeDeskCache(PROFILE_CACHE_KEY, res.data);
+    setDisplayNameDraft(null);
+    pushToast(isId ? "Nama tampilan diperbarui." : "Display name updated.", "success");
   }
 
   async function handleCopyUserId() {
@@ -119,23 +133,28 @@ export function SettingsConsole() {
     try {
       await navigator.clipboard.writeText(profile.user_id);
       setCopiedId(true);
-      pushToast("Account identifier copied.", "success");
-      window.setTimeout(() => setCopiedId(false), 2000);
+      pushToast(isId ? "ID akun disalin." : "Account identifier copied.", "success");
+      window.setTimeout(() => {
+        if (mountedRef.current) setCopiedId(false);
+      }, 2000);
     } catch {
-      pushToast("Clipboard access unavailable.", "error");
+      pushToast(
+        isId ? "Akses clipboard diblokir browser." : "Clipboard access unavailable.",
+        "error",
+      );
     }
   }
 
   const unchanged = (profile?.display_name ?? "").trim() === displayName.trim();
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8">
       <PageHeader
         title={isId ? "Pengaturan Akun" : "Settings"}
         description={
           isId
-            ? "Kelola profil akun, preferensi bahasa, dan sesi login CoinTrac Anda."
-            : "Manage your CoinTrac account, profile, and language preferences."
+            ? "Kelola profil akun, preferensi bahasa, tampilan, dan sesi login CoinTrac Anda."
+            : "Manage your CoinTrac account, appearance, language preferences, and session."
         }
         actions={
           <Button
@@ -158,10 +177,10 @@ export function SettingsConsole() {
         />
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-5 sm:gap-6 lg:grid-cols-3">
         {/* Profile & Preferences Column */}
-        <div className="space-y-6 lg:col-span-2">
-          <Card className="ct-surface-featured space-y-5 p-5">
+        <div className="space-y-5 sm:space-y-6 lg:col-span-2">
+          <Card className="ct-surface-featured space-y-5 p-4 sm:p-5">
             <div className="flex items-center gap-2 border-b border-border pb-3.5">
               <User className="h-4 w-4 text-link" aria-hidden="true" />
               <h2 className="text-base font-semibold text-foreground">
@@ -181,6 +200,7 @@ export function SettingsConsole() {
                   id="settings-email"
                   type="email"
                   label={isId ? "Alamat email terverifikasi" : "Verified email address"}
+                  className="text-base sm:text-sm"
                   value={profile?.email ?? (isId ? "Tidak tersedia" : "Unavailable")}
                   readOnly
                   disabled
@@ -196,10 +216,11 @@ export function SettingsConsole() {
                   type="text"
                   label={isId ? "Nama tampilan" : "Display name"}
                   maxLength={80}
-                  disabled={saving || Boolean(loadError)}
+                  disabled={saving || Boolean(loadError && !profile)}
+                  className="text-base sm:text-sm"
                   value={displayName}
                   onChange={(e) => {
-                    setDisplayName(e.target.value);
+                    setDisplayNameDraft(e.target.value);
                     if (saveError) setSaveError(null);
                   }}
                   placeholder={isId ? "Nama atau panggilan Anda" : "Your name or handle"}
@@ -211,7 +232,7 @@ export function SettingsConsole() {
                   error={saveError}
                 />
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <p className="text-xs text-subtle-foreground">
                     {isId
                       ? "Tier paket, peran, dan status verifikasi dikelola oleh server."
@@ -222,8 +243,8 @@ export function SettingsConsole() {
                     variant="primary"
                     size="md"
                     loading={saving}
-                    disabled={Boolean(loadError) || unchanged}
-                    className="ct-btn-glow"
+                    disabled={Boolean(loadError && !profile) || unchanged}
+                    className="ct-btn-glow w-full sm:w-auto"
                   >
                     <span>
                       {saving
@@ -240,13 +261,14 @@ export function SettingsConsole() {
             )}
           </Card>
 
-          <Card className="space-y-4 p-5">
+          <Card className="space-y-4 p-4 sm:p-5">
             <div className="flex items-center gap-2 border-b border-border pb-3.5">
               <Globe className="h-4 w-4 text-link" aria-hidden="true" />
               <h2 className="text-base font-semibold text-foreground">
-                {isId ? "Preferensi Bahasa" : "Language Preference"}
+                {isId ? "Preferensi Workspace" : "Workspace Preferences"}
               </h2>
             </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 {isId
@@ -256,7 +278,7 @@ export function SettingsConsole() {
               <div
                 role="group"
                 aria-label={isId ? "Bahasa antarmuka" : "Interface language"}
-                className="inline-flex h-9 items-center rounded-full border border-border bg-card/80 p-0.5"
+                className="inline-flex h-10 items-center rounded-full border border-border bg-card/80 p-0.5 sm:h-9"
               >
                 {(
                   [
@@ -269,8 +291,9 @@ export function SettingsConsole() {
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setLocale(opt.id)}
-                      className={`min-h-7 cursor-pointer rounded-full px-3.5 font-mono text-[11px] font-semibold transition-colors ${
+                      className={`min-h-8 cursor-pointer rounded-full px-3.5 font-mono text-[11px] font-semibold transition-colors sm:min-h-7 ${
                         active
                           ? "bg-primary text-white shadow-sm"
                           : "text-muted-foreground hover:text-foreground"
@@ -282,12 +305,51 @@ export function SettingsConsole() {
                 })}
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3.5">
+              <p className="text-xs text-muted-foreground">
+                {isId
+                  ? "Sesuaikan tema warna gelap atau terang."
+                  : "Switch between dark and light surface contrast."}
+              </p>
+              <div
+                role="group"
+                aria-label={isId ? "Tema tampilan" : "Appearance theme"}
+                className="inline-flex h-10 items-center rounded-full border border-border bg-card/80 p-0.5 sm:h-9"
+              >
+                {(
+                  [
+                    { id: "dark", label: isId ? "Gelap" : "Dark", icon: Moon },
+                    { id: "light", label: isId ? "Terang" : "Light", icon: Sun },
+                  ] as const
+                ).map((opt) => {
+                  const active = theme === opt.id;
+                  const Icon = opt.icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setTheme(opt.id)}
+                      className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 font-mono text-[11px] font-semibold transition-colors sm:min-h-7 ${
+                        active
+                          ? "bg-primary text-white shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" aria-hidden="true" />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </Card>
         </div>
 
         {/* Account Information & Session */}
-        <div className="space-y-6">
-          <Card className="space-y-4 p-5">
+        <div className="space-y-5 sm:space-y-6">
+          <Card className="space-y-4 p-4 sm:p-5">
             <div className="flex items-center gap-2 border-b border-border pb-3">
               <ShieldCheck className="h-4 w-4 text-link" aria-hidden="true" />
               <h2 className="text-base font-semibold text-foreground">
@@ -340,7 +402,10 @@ export function SettingsConsole() {
                     {isId ? "Akun dibuat" : "Account created"}
                   </dt>
                   <dd className="font-mono text-muted-foreground">
-                    {formatUtcTimestamp(profile?.created_at)}
+                    {formatUtcTimestamp(
+                      profile?.created_at,
+                      isId ? "Tidak tersedia" : "Unavailable",
+                    )}
                   </dd>
                 </div>
                 <div className="space-y-1.5">
@@ -353,8 +418,8 @@ export function SettingsConsole() {
                       <button
                         type="button"
                         onClick={() => void handleCopyUserId()}
-                        aria-label="Copy user ID"
-                        className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-subtle-foreground hover:bg-muted hover:text-foreground"
+                        aria-label={isId ? "Salin User ID" : "Copy user ID"}
+                        className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-subtle-foreground hover:bg-muted hover:text-foreground sm:h-7 sm:w-7"
                       >
                         {copiedId ? (
                           <Check className="h-3.5 w-3.5 text-positive" aria-hidden="true" />
@@ -369,7 +434,7 @@ export function SettingsConsole() {
             )}
           </Card>
 
-          <Card className="space-y-3 p-5">
+          <Card className="space-y-3 p-4 sm:p-5">
             <h2 className="text-base font-semibold text-foreground">
               {isId ? "Sesi Login" : "Session"}
             </h2>

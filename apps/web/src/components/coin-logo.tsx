@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useState } from "react";
 
 interface CoinLogoProps {
@@ -45,13 +44,15 @@ export function CoinLogo({
     <span
       className={`inline-flex ${spec.box} shrink-0 items-center justify-center overflow-hidden rounded-full border border-border/80 bg-card shadow-xs`}
     >
-      <Image
+      {/* eslint-disable-next-line @next/next/no-img-element -- lightweight 20-34px external icon avoids next/image wrapper overhead */}
+      <img
         src={`https://s2.coinmarketcap.com/static/img/coins/64x64/${validId}.png`}
         alt={`${name ?? symbol} (${symbol}) logo`}
         width={spec.px}
         height={spec.px}
-        unoptimized
         loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
         onError={() => setFailedId(validId)}
         className="h-full w-full object-cover"
       />

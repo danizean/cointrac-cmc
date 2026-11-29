@@ -90,6 +90,10 @@ export interface CandidateSummary {
   rs_btc_7d: number | null;
   raw_score: number | null;
   adjusted_score: number | null;
+  momentum_score?: number | null;
+  tradeability_score?: number | null;
+  risk_score?: number | null;
+  decision_band?: string | null;
   valid_weight_coverage: number;
   confidence_level: string;
   data_confidence: number;
