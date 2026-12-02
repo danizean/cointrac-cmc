@@ -6,8 +6,8 @@ from typing import Protocol
 from cachetools import TTLCache
 
 ENDPOINT_TTL_SECONDS: dict[str, int] = {
-    "/v1/cryptocurrency/listings/latest": 120,
-    "/v2/cryptocurrency/quotes/latest": 120,
+    "/v3/cryptocurrency/listings/latest": 120,
+    "/v3/cryptocurrency/quotes/latest": 120,
     "/v1/global-metrics/quotes/latest": 300,
     "/v1/global-metrics/quotes/historical": 86400,
     "/v3/fear-and-greed/latest": 300,

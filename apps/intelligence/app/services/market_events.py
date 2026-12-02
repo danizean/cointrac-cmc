@@ -15,8 +15,8 @@ logger = logging.getLogger("cointrac.market_events")
 
 STREAM_ENDPOINTS = frozenset(
     {
-        "/v1/cryptocurrency/listings/latest",
-        "/v2/cryptocurrency/quotes/latest",
+        "/v3/cryptocurrency/listings/latest",
+        "/v3/cryptocurrency/quotes/latest",
         "/v1/global-metrics/quotes/latest",
         "/v3/fear-and-greed/latest",
     }

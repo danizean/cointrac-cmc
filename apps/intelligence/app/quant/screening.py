@@ -94,6 +94,9 @@ SHARP_RETRACEMENT_24H_PCT = -10.0
 EXHAUSTION_7D_RATIO = 0.5
 DEFAULT_MIN_TRUSTED_VOLUME_24H_USD = 100_000.0
 DEFAULT_MIN_TRUSTED_VOL_TO_MCAP = 0.001
+CHASE_HORIZON_RISKS: frozenset[str] = frozenset(
+    {"EXTENDED_RALLY", "SHARP_RETRACEMENT", "POTENTIAL_EXHAUSTION"}
+)
 MultiHorizonRisk = Literal[
     "RECENT_MOMENTUM",
     "EXTENDED_RALLY",
@@ -263,6 +266,8 @@ def screen_movers(
     min_trusted_volume_24h_usd: float = DEFAULT_MIN_TRUSTED_VOLUME_24H_USD,
     min_trusted_vol_to_mcap: float = DEFAULT_MIN_TRUSTED_VOL_TO_MCAP,
     exclude_low_liquidity: bool = False,
+    exclude_chase_profiles: bool = False,
+    dropped_chase: list[str] | None = None,
 ) -> list[ScreenedAsset]:
     ranked: list[ScreenedAsset] = []
     for asset in assets:
@@ -307,6 +312,10 @@ def screen_movers(
             change_7d=asset.percent_change_7d,
             change_30d=asset.percent_change_30d,
         )
+        if exclude_chase_profiles and risk in CHASE_HORIZON_RISKS:
+            if dropped_chase is not None:
+                dropped_chase.append(asset.symbol)
+            continue
         ranked.append(
             ScreenedAsset(
                 symbol=asset.symbol,

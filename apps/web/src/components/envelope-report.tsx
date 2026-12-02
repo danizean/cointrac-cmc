@@ -10,6 +10,7 @@ import {
   formatInteger,
   formatNumber,
   formatPct,
+  formatPp,
   formatQuoteCurrency,
   formatRatio,
   formatUtc,
@@ -26,8 +27,6 @@ import type {
   DetectAnomaliesData,
   EvidenceEnvelope,
   HistoricalPerformanceData,
-  AltcoinSeasonCoin,
-  AltcoinSeasonData,
   MarketOverviewData,
   MarketRegimeData,
   ScanMoversData,
@@ -94,48 +93,6 @@ function MetricTile({
         </div>
       ) : null}
       {sub ? <p className="mt-2 font-mono text-[11px] text-muted-foreground">{sub}</p> : null}
-    </div>
-  );
-}
-
-function AltSeasonCoinTable({
-  title,
-  rows,
-  quote,
-}: {
-  title: string;
-  rows: AltcoinSeasonCoin[];
-  quote: string;
-}) {
-  return (
-    <div className="overflow-hidden rounded-[14px] border border-border">
-      <p className="border-b border-border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wide text-subtle-foreground">
-        {title}
-      </p>
-      {rows.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-muted-foreground">{MISSING}</p>
-      ) : (
-        <table className="w-full text-left text-sm">
-          <tbody>
-            {rows.map((item) => (
-              <tr key={`${item.cmc_id ?? item.symbol}`} className="border-t border-border/70">
-                <td className="px-3 py-2">
-                  <Link href={`/app/assets?symbol=${encodeURIComponent(item.symbol)}`} className="inline-flex items-center gap-2">
-                    <CoinLogo cmcId={item.cmc_id} symbol={item.symbol} name={item.name} size="sm" />
-                    <span>{item.symbol}</span>
-                  </Link>
-                </td>
-                <td className={`px-3 py-2 text-right font-mono tabular-nums ${pctToneClass(item.excess_vs_btc_90d_pct)}`}>
-                  {formatPct(item.excess_vs_btc_90d_pct, { signed: true })}
-                </td>
-                <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
-                  {formatCompactQuoteCurrency(item.market_cap, quote)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
     </div>
   );
 }
@@ -218,7 +175,10 @@ function AnomalyOutliersTable({
                 {formatNumber(hit.modified_z_score)}
               </td>
               <td className="px-3.5 py-2 whitespace-nowrap">
-                <AnomalyDirectionBadge direction={hit.direction} />
+                <AnomalyDirectionBadge
+                  direction={hit.direction}
+                  classification={hit.statistical_classification}
+                />
               </td>
               <td className="px-3.5 py-2 whitespace-nowrap">
                 <MarketQualityBadge quality={hit.market_quality} />
@@ -288,7 +248,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                 </div>
               ) : null}
               <p className="mt-2 font-mono text-[11px] text-muted-foreground">
-                {`BTC 24h: ${formatPct(d.btc_dominance_change_24h, { signed: true })}`}
+                {`BTC dominance 24h: ${formatPp(d.btc_dominance_change_24h, { signed: true })}`}
               </p>
             </div>
             <MetricTile
@@ -446,104 +406,6 @@ function renderToolData(envelope: EvidenceEnvelope) {
       );
     }
 
-    case "get_altcoin_season_index": {
-      const d = envelope.data as AltcoinSeasonData;
-      const seasonLabel =
-        d.season === "ALTCOIN_SEASON"
-          ? "ALTCOIN SEASON"
-          : d.season === "BITCOIN_SEASON"
-            ? "BITCOIN SEASON"
-            : d.season === "NEUTRAL"
-              ? "NEUTRAL"
-              : "UNLABELED";
-      const seasonClass =
-        d.season === "ALTCOIN_SEASON"
-          ? "border-positive/40 bg-positive/15 text-positive"
-          : d.season === "BITCOIN_SEASON"
-            ? "border-accent/40 bg-accent/15 text-accent"
-            : "border-border bg-background/70 text-muted-foreground";
-      return (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-border bg-card-elevated/45 px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="font-mono text-xs font-medium text-muted-foreground">
-                Altcoin Season Index
-              </span>
-              <span
-                className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${seasonClass}`}
-              >
-                {seasonLabel}
-              </span>
-            </div>
-            <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
-              {d.index === null ? MISSING : d.index.toFixed(1)}
-            </span>
-          </div>
-          <div className="space-y-2">
-            <div className="relative h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className={`h-full ${d.season === "ALTCOIN_SEASON" ? "bg-positive" : d.season === "BITCOIN_SEASON" ? "bg-accent" : "bg-primary"}`}
-                style={{ width: `${Math.max(0, Math.min(100, d.index ?? 0))}%` }}
-              />
-            </div>
-            <div className="flex justify-between font-mono text-[10px] text-subtle-foreground">
-              <span>0 Bitcoin</span>
-              <span>{d.bitcoin_season_max_index} BTC season</span>
-              <span>{d.altcoin_season_min_index} alt season</span>
-              <span>100</span>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
-            <MetricTile
-              label="Alts beating BTC"
-              value={`${d.outperforming_count} / ${d.sample_size}`}
-              sub={`target ${d.target_sample_size}, minimum ${d.minimum_sample_size}`}
-            />
-            <MetricTile
-              label="BTC 90d"
-              value={formatPct(d.btc_return_90d_pct, { signed: true })}
-              toneClass={pctToneClass(d.btc_return_90d_pct)}
-            />
-            <MetricTile
-              label="Median alt 90d"
-              value={formatPct(d.median_alt_return_90d_pct, { signed: true })}
-              toneClass={pctToneClass(d.median_alt_return_90d_pct)}
-            />
-            <MetricTile
-              label="90d breadth"
-              value={d.index === null ? MISSING : `${d.index.toFixed(1)}`}
-              barPct={d.index}
-              barClass="bg-primary"
-              sub="same-cohort 7d and 30d below"
-            />
-          </div>
-          {d.horizons.length > 0 && (
-            <div className="grid grid-cols-3 gap-2.5">
-              {d.horizons.map((horizon) => (
-                <MetricTile
-                  key={horizon.horizon}
-                  label={`${horizon.horizon} breadth`}
-                  value={horizon.index === null ? MISSING : horizon.index.toFixed(1)}
-                  sub={`${horizon.outperforming_count}/${horizon.sample_size} above BTC`}
-                  barPct={horizon.index}
-                />
-              ))}
-            </div>
-          )}
-          <div className="grid gap-3 lg:grid-cols-2">
-            <AltSeasonCoinTable title="Leading the 90d cohort" rows={d.leaders} quote={d.quote_currency} />
-            <AltSeasonCoinTable title="Lagging the 90d cohort" rows={d.laggards} quote={d.quote_currency} />
-          </div>
-          <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
-            Excluded from the cohort: {d.exclusions.verified_stablecoin} stablecoins,{" "}
-            {d.exclusions.wrapped_asset} wrapped assets, {d.exclusions.tokenized_equity_rwa}{" "}
-            tokenized equities, {d.exclusions.leveraged_token} leveraged tokens,{" "}
-            {d.exclusions.missing_90d_return} missing 90d prints.
-          </p>
-        </div>
-      );
-    }
-
     case "analyze_market_regime": {
       const d = envelope.data as MarketRegimeData;
       return (
@@ -580,7 +442,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             />
             <MetricTile
               label="BTC Dom Delta 24h"
-              value={formatPct(d.btc_dominance_change_24h, { signed: true })}
+              value={formatPp(d.btc_dominance_change_24h, { signed: true })}
               toneClass={pctToneClass(d.btc_dominance_change_24h)}
             />
             <MetricTile
@@ -606,10 +468,10 @@ function renderToolData(envelope: EvidenceEnvelope) {
               }
               sub={
                 d.btc_outperforming_median_alt === null
-                  ? "BTC vs median alt: —"
+                  ? "BTC vs median non-stable alt, 24h: —"
                   : d.btc_outperforming_median_alt
-                    ? "BTC outperforming median alt"
-                    : "Alts outperforming BTC"
+                    ? "BTC 24h ahead of the median non-stable alt"
+                    : "Median non-stable alt 24h ahead of BTC"
               }
             />
           </div>
@@ -631,13 +493,45 @@ function renderToolData(envelope: EvidenceEnvelope) {
 
     case "scan_market_movers": {
       const d = envelope.data as ScanMoversData;
+      const parameters = envelope.methodology.parameters ?? {};
+      const filters = (parameters.filters_applied ?? {}) as {
+        max_24h_gain_pct?: number | null;
+        exclude_chase_profiles?: boolean;
+      };
+      const scanned = parameters.universe_scanned;
+      const eligible = parameters.universe_eligible;
+      const btcChange = parameters.benchmark_btc_change_7d_pct;
+      const rankLabel = d.rank_by.replaceAll("_", " ");
       return d.movers.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
           No coins matched all screening filters. Try raising the Max 24h Gain cap or lowering the
           minimum Market Cap / Volume.
         </p>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border">
+        <div className="space-y-2.5">
+          <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+            Ranked by {rankLabel}
+            {typeof scanned === "number" ? ` inside the top ${scanned} listings` : ""}
+            {typeof eligible === "number"
+              ? ` (${eligible} eligible after removing BTC, verified stablecoins, tokenized equities, and leveraged tokens). `
+              : ". "}
+            Momentum is a 0–100 score of past 24h, 7d, 30d, and 60d returns, so a large older
+            rally can outrank a calmer coin. RS vs BTC is the arithmetic 7-day spread in
+            percentage points
+            {typeof btcChange === "number"
+              ? ` (BTC 7d ${formatPct(btcChange, { signed: true })})`
+              : ""}
+            .
+            {filters.max_24h_gain_pct != null
+              ? ` The ${filters.max_24h_gain_pct}% 24h cap does not limit 7d or 30d moves.`
+              : ""}
+            {filters.exclude_chase_profiles
+              ? " Coins already in an extended 7d or 30d rally, including those now retracing, were removed before this ranking."
+              : " Extended rallies stay in this list and carry a horizon label. That label is not an entry."}
+            {" "}Horizon labels describe the path already taken. Trending, Gainer, Visited, and New
+            are CoinMarketCap attention lists.
+          </p>
+          <div className="overflow-x-auto rounded-xl border border-border">
           <table className="w-full min-w-[780px] text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-card-elevated/70 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -722,7 +616,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   <td
                     className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold sm:px-3.5 ${pctToneClass(row.rs_vs_btc_7d)}`}
                   >
-                    {formatPct(row.rs_vs_btc_7d, { signed: true })}
+                    {formatPp(row.rs_vs_btc_7d, { signed: true })}
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-right font-bold text-primary sm:px-3.5">
                     {formatNumber(row.composite_momentum_score, 1)}
@@ -744,6 +638,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       );
     }
@@ -753,8 +648,9 @@ function renderToolData(envelope: EvidenceEnvelope) {
       return (
         <div className="space-y-2.5">
           <p className="font-mono text-[11px] text-muted-foreground">
-            Comparison table only — row order does not imply winner ranking. Quote currency:{" "}
-            <strong className="text-foreground">{d.quote_currency}</strong>
+            Comparison table only — row order does not imply winner ranking. RS vs BTC is the
+            arithmetic 7-day spread (asset minus BTC) in percentage points, not a percent return.
+            Quote currency: <strong className="text-foreground">{d.quote_currency}</strong>
           </p>
           <div className="overflow-x-auto rounded-xl border border-border">
             <table className="w-full min-w-[760px] text-left text-xs">
@@ -812,7 +708,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <td
                       className={`px-3.5 py-2.5 text-right font-semibold ${pctToneClass(asset.rs_vs_btc_7d)}`}
                     >
-                      {formatPct(asset.rs_vs_btc_7d, { signed: true })}
+                      {formatPp(asset.rs_vs_btc_7d, { signed: true })}
                     </td>
                     <td className="px-3.5 py-2.5 text-right font-bold text-primary">
                       {formatNumber(asset.composite_momentum_score, 1)}
@@ -891,7 +787,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <MetricTile
               label="Market Cap"
               value={formatCompactQuoteCurrency(d.market_cap, d.quote_currency)}
-              sub={`Vol/MCap: ${formatRatio(d.volume_to_mcap)}`}
+              sub={`Vol/MCap: ${formatRatio(d.volume_to_mcap)} (volume ÷ cap)`}
             />
             <MetricTile
               label="FDV / MCap"
@@ -907,8 +803,13 @@ function renderToolData(envelope: EvidenceEnvelope) {
             />
             <MetricTile
               label="RS vs BTC (7d)"
-              value={formatPct(d.rs_vs_btc_7d, { signed: true })}
-              sub={`30d: ${formatPct(d.rs_vs_btc_30d, { signed: true })}`}
+              value={formatPp(d.rs_vs_btc_7d, { signed: true })}
+              sub={`30d: ${formatPp(d.rs_vs_btc_30d, { signed: true })}${
+                d.benchmark_btc_change_7d_pct !== undefined &&
+                d.benchmark_btc_change_7d_pct !== null
+                  ? ` · BTC 7d ${formatPct(d.benchmark_btc_change_7d_pct, { signed: true })}`
+                  : ""
+              }`}
               toneClass={pctToneClass(d.rs_vs_btc_7d)}
             />
           </div>
@@ -932,8 +833,8 @@ function renderToolData(envelope: EvidenceEnvelope) {
               sub={
                 d.timeframes_available !== undefined &&
                 d.timeframes_available !== null
-                  ? `${d.timeframes_available}/4 timeframes`
-                  : undefined
+                  ? `${d.timeframes_available}/4 timeframes · 0–100 score`
+                  : "0–100 score"
               }
               toneClass="text-primary"
             />
@@ -968,10 +869,15 @@ function renderToolData(envelope: EvidenceEnvelope) {
           {d.dex && d.dex.contracts.length > 0 ? (
             <div className="rounded-xl border border-border bg-background/60 px-4 py-3">
               <p className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
-                DEX contract
+                Listed platform contract
               </p>
               <p className="mt-1 font-mono text-xs text-foreground">
                 {d.dex.contracts[0].platform_name} · {d.dex.contracts[0].address}
+              </p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {`First of ${d.dex.contracts.length} contract${
+                  d.dex.contracts.length === 1 ? "" : "s"
+                } returned by CoinMarketCap for ${d.symbol}. Security and pool figures apply only to this contract.`}
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
                 <MetricTile
@@ -1013,7 +919,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
       return (
         <div className="space-y-2.5">
           <p className="font-mono text-[11px] text-muted-foreground">
-            Momentum metrics reflect past returns only and are not trade entry signals. Spread (7d−30d) shows cumulative return spread (pp); Daily Rate Δ normalizes to per-day rate.
+            Momentum metrics reflect past returns only and are not trade entry signals. RS vs BTC and Spread (7d−30d) are arithmetic percentage-point spreads. Daily Rate Δ is (7d ÷ 7) − (30d ÷ 30), in percentage points per day. The score is 0–100, not a return.
           </p>
           <div className="overflow-x-auto rounded-xl border border-border">
             <table className="w-full min-w-[780px] text-left text-xs">
@@ -1062,20 +968,21 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <td
                       className={`px-3.5 py-2.5 text-right ${pctToneClass(row.rs_vs_btc_7d)}`}
                     >
-                      {formatPct(row.rs_vs_btc_7d, { signed: true })}
+                      {formatPp(row.rs_vs_btc_7d, { signed: true })}
                     </td>
                     <td
                       className={`px-3.5 py-2.5 text-right ${pctToneClass(row.acceleration_7d_vs_30d)}`}
                     >
-                      {formatNumber(row.acceleration_7d_vs_30d, 2)}
+                      {formatPp(row.acceleration_7d_vs_30d, { signed: true })}
                     </td>
                     <td
                       className={`px-3.5 py-2.5 text-right ${pctToneClass(row.daily_rate_spread_7d_vs_30d_pct)}`}
                     >
-                      {formatPct(row.daily_rate_spread_7d_vs_30d_pct, {
+                      {formatPp(row.daily_rate_spread_7d_vs_30d_pct, {
                         signed: true,
                         decimals: 2,
                       })}
+                      {row.daily_rate_spread_7d_vs_30d_pct != null ? "/day" : null}
                     </td>
                     <td className="px-3.5 py-2.5 text-right font-bold text-primary">
                       <span>{formatNumber(row.composite_momentum_score, 1)}</span>
@@ -1128,10 +1035,15 @@ function renderToolData(envelope: EvidenceEnvelope) {
           <AnomalyOutliersTable
             title="Volume-to-MCap Statistical Outliers"
             titleClass="text-accent"
-            valueHeader="Value"
+            valueHeader="ln(Vol/MCap)"
             madClass="text-accent"
             rows={d.volume_mcap_outliers}
-            formatValue={(v) => formatRatio(v)}
+            formatValue={(v) => {
+              if (v === null || !Number.isFinite(v)) return MISSING;
+              const ratio = Math.exp(v);
+              const ratioText = ratio < 0.001 ? ratio.toFixed(5) : formatRatio(ratio, 2);
+              return `${formatRatio(v)} (ratio ${ratioText})`;
+            }}
           />
 
           <AnomalyOutliersTable
@@ -1182,7 +1094,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                         {formatPct(div.btc_change_24h_pct, { signed: true })}
                       </td>
                       <td className="px-3.5 py-2 text-right font-bold whitespace-nowrap">
-                        {formatPct(div.divergence_pct, { signed: true })}
+                        {formatPp(div.divergence_pct, { signed: true })}
                       </td>
                       <td className="px-3.5 py-2 text-[11px] text-muted-foreground whitespace-nowrap">
                         {div.divergence_type ? div.divergence_type.replaceAll("_", " ") : MISSING}
@@ -1271,7 +1183,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <td
                       className={`px-3.5 py-2.5 text-right font-medium ${pctToneClass(s.excess_change_24h_vs_market_pct)}`}
                     >
-                      {formatPct(s.excess_change_24h_vs_market_pct, { signed: true })}
+                      {formatPp(s.excess_change_24h_vs_market_pct, { signed: true })}
                     </td>
                     <td
                       className={`px-3.5 py-2.5 text-right font-medium ${pctToneClass(s.median_change_7d_pct)}`}
@@ -1281,7 +1193,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     <td
                       className={`px-3.5 py-2.5 text-right font-medium ${pctToneClass(s.excess_change_7d_vs_market_pct)}`}
                     >
-                      {formatPct(s.excess_change_7d_vs_market_pct, { signed: true })}
+                      {formatPp(s.excess_change_7d_vs_market_pct, { signed: true })}
                     </td>
                     <td className="px-3.5 py-2.5 text-right">
                       {formatPct(s.breadth_positive_24h_pct, { decimals: 1 })}
@@ -1306,7 +1218,8 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     Underlying RWA Universe — Sampled Subset Only (Not Full Universe)
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Isolated from crypto RWA governance tokens. Sampled{" "}
+                    Isolated from crypto RWA governance tokens
+                    {d.quote_currency !== "USD" ? " (reported in USD)" : ""}. Sampled{" "}
                     {formatInteger(d.rwa_universe.sampled_rwa_assets)} of{" "}
                     {formatInteger(d.rwa_universe.total_rwa_assets)} tracked instruments · Sampled cap:{" "}
                     {formatCompactQuoteCurrency(d.rwa_universe.total_tokenized_market_cap, "USD")} · 24h vol:{" "}
@@ -1373,6 +1286,9 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   CMC ID {d.cmc_id}
                 </span>
               )}
+              <span className="rounded-full border border-border bg-card-elevated px-2 py-0.5 font-mono text-[10.5px] font-semibold text-muted-foreground">
+                Quote: {d.quote_currency}
+              </span>
             </div>
             <Link
               href={`/app/assets?symbol=${encodeURIComponent(d.symbol)}`}
@@ -1386,7 +1302,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             <MetricTile
               label="Aligned Overlap Days"
               value={d.overlap_days !== null ? formatInteger(d.overlap_days) : UNAVAILABLE}
-              sub={`Asset: ${d.symbol}`}
+              sub={`Asset: ${d.symbol} · Quote: ${d.quote_currency}`}
             />
             <MetricTile
               label="Simple Return"
@@ -1519,9 +1435,9 @@ function renderToolData(envelope: EvidenceEnvelope) {
                   : formatInteger(d.market_pair_count)
               }
               sub={
-                d.outlier_pairs_excluded !== undefined &&
-                d.outlier_pairs_excluded !== null
-                  ? `OI pairs: ${formatInteger(d.open_interest_pairs_included)} · Excluded: ${formatInteger(d.outlier_pairs_excluded)}`
+                (d.excluded_pair_count ?? d.outlier_pairs_excluded) !== undefined &&
+                (d.excluded_pair_count ?? d.outlier_pairs_excluded) !== null
+                  ? `OI pairs: ${formatInteger(d.open_interest_pairs_included)} · Excluded: ${formatInteger(d.excluded_pair_count ?? d.outlier_pairs_excluded)}`
                   : undefined
               }
             />
@@ -1549,7 +1465,7 @@ function renderToolData(envelope: EvidenceEnvelope) {
             d.raw_source_open_interest !== undefined ||
             d.timestamp_warning) ? (
             <div className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
                 <MetricTile
                   label="OI Without CMC Exclusions"
                   value={
@@ -1596,12 +1512,40 @@ function renderToolData(envelope: EvidenceEnvelope) {
                     d.locally_excluded_pair_count !== undefined &&
                     d.locally_excluded_pair_count !== null
                       ? `${formatInteger(d.locally_excluded_pair_count)} CoinTrac-excluded pairs${
+                          (d.cmc_outlier_excluded_open_interest === undefined ||
+                            d.cmc_outlier_excluded_open_interest === null) &&
                           d.raw_source_open_interest !== undefined &&
                           d.raw_source_open_interest !== null
                             ? ` · Raw source OI: ${formatCompactQuoteCurrency(d.raw_source_open_interest, d.quote_currency)}`
                             : ""
                         }`
                       : undefined
+                  }
+                />
+                <MetricTile
+                  label="CMC Outlier Excluded OI"
+                  value={
+                    d.cmc_outlier_excluded_open_interest !== undefined &&
+                    d.cmc_outlier_excluded_open_interest !== null
+                      ? formatCompactQuoteCurrency(
+                          d.cmc_outlier_excluded_open_interest,
+                          d.quote_currency,
+                        )
+                      : MISSING
+                  }
+                  sub={
+                    d.cmc_outlier_excluded_pair_count !== undefined &&
+                    d.cmc_outlier_excluded_pair_count !== null
+                      ? `${formatInteger(d.cmc_outlier_excluded_pair_count)} CMC outlier pairs${
+                          d.raw_source_open_interest !== undefined &&
+                          d.raw_source_open_interest !== null
+                            ? ` · Raw source OI: ${formatCompactQuoteCurrency(d.raw_source_open_interest, d.quote_currency)}`
+                            : ""
+                        }`
+                      : d.raw_source_open_interest !== undefined &&
+                          d.raw_source_open_interest !== null
+                        ? `Raw source OI: ${formatCompactQuoteCurrency(d.raw_source_open_interest, d.quote_currency)}`
+                        : undefined
                   }
                 />
               </div>

@@ -76,7 +76,7 @@ class WarmerRunResult:
 BASIC_WARMER_JOBS: tuple[WarmerJob, ...] = (
     WarmerJob(
         name="listings_top200",
-        endpoint="/v1/cryptocurrency/listings/latest",
+        endpoint="/v3/cryptocurrency/listings/latest",
         params={"start": 1, "limit": 200, "convert": "USD"},
         interval_seconds=1800,
     ),
@@ -109,7 +109,7 @@ STARTUP_NORMAL_INTERVALS = {
 
 STARTUP_QUOTES_JOB = WarmerJob(
     name="quotes_btc_eth",
-    endpoint="/v2/cryptocurrency/quotes/latest",
+    endpoint="/v3/cryptocurrency/quotes/latest",
     params={"id": "1,1027", "convert": "USD"},
     interval_seconds=60,
 )

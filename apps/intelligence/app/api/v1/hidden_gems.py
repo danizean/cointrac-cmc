@@ -130,6 +130,8 @@ async def list_candidates(
     classification: str | None = Query(default=None),
     eligibility: str | None = Query(default=None),
     run_id: str | None = Query(default=None),
+    latest_run_only: bool = Query(default=True),
+    deduplicate_by_asset: bool = Query(default=True),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     auth: AuthContext = Depends(require_api_key),
@@ -144,6 +146,8 @@ async def list_candidates(
         classification=classification,
         eligibility=eligibility,
         run_id=run_id,
+        latest_run_only=latest_run_only,
+        deduplicate_by_asset=deduplicate_by_asset,
         limit=limit,
         offset=offset,
     )

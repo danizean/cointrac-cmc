@@ -18,6 +18,7 @@ import {
   formatNumber,
   parseGroupedDigits,
   formatPct,
+  formatPp,
   formatQuoteCurrency,
   formatRatio,
   formatUsd,
@@ -56,6 +57,9 @@ describe("format helpers preserve missing market values", () => {
     assert.equal(formatPct(11.42, { signed: true }), "+11.42%");
     assert.equal(formatPct(-3.5, { signed: true }), "-3.50%");
     assert.equal(formatPct(0, { signed: true }), "0.00%");
+    assert.equal(formatPp(-0.2819, { signed: true }), "-0.28 pp");
+    assert.equal(formatPp(0.4, { signed: true }), "+0.40 pp");
+    assert.equal(formatPp(null), MISSING);
     assert.equal(formatUtc("2026-11-23T14:05:12Z"), "2026-11-23 14:05:12 UTC");
   });
 
@@ -74,6 +78,7 @@ describe("format helpers preserve missing market values", () => {
     assert.equal(formatQuoteCurrency(0.0324, "BTC"), "₿0.0324");
     assert.equal(formatCompactQuoteCurrency(45_200_000, "GBP"), "£45.20M");
     assert.equal(formatQuoteCurrency(null, "EUR"), MISSING);
+    assert.equal(formatUsd(0.0000004), "$0.0000004");
   });
 
   it("enforces UX/SEO contract invariants across routes and styles", () => {
@@ -117,8 +122,8 @@ describe("format helpers preserve missing market values", () => {
 });
 
 describe("MCP control plane catalog completeness", () => {
-  it("registers 11 tools, 6 resources, 3 prompts, 4 presets, and 7 sectors including RWA", () => {
-    assert.equal(TOOL_CATALOG.length, 11);
+  it("registers 10 tools, 6 resources, 3 prompts, 4 presets, and 7 sectors including RWA", () => {
+    assert.equal(TOOL_CATALOG.length, 10);
     assert.equal(RESOURCE_CATALOG.length, 6);
     assert.equal(
       RESOURCE_CATALOG.every((r) => r.uri.startsWith("cointrac://")),

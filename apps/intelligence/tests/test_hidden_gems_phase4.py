@@ -78,7 +78,7 @@ def _setup_phase4(
     if cutoff:
         asyncio.run(
             budget.record_upstream_call(
-                endpoint="/v1/cryptocurrency/listings/latest",
+                endpoint="/v3/cryptocurrency/listings/latest",
                 credit_cost=budget.monthly_budget,
             )
         )

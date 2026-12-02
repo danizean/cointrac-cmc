@@ -86,7 +86,7 @@ async def test_p2_1_analyze_asset_compare_and_momentum_expose_methodology() -> N
     eth_uncapped["quote"] = {"USD": q_eth}
 
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = {
+    handlers["/v3/cryptocurrency/quotes/latest"] = {
         "data": {"1": BTC, "1027": eth_uncapped},
         "status": STATUS,
     }
@@ -131,7 +131,7 @@ async def test_p2_2_sector_volume_denominator_and_rotation_rules_disclosure() ->
         for i in range(2)
     ]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {
+    handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [BTC, stable, *defi_coins, *rwa_coins],
         "status": STATUS,
     }

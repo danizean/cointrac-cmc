@@ -187,7 +187,7 @@ async def test_p0_1_scan_movers_and_anomalies_exclude_tokenized_equities_by_defa
         ),
     ]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = lambda _p: {
+    handlers["/v3/cryptocurrency/listings/latest"] = lambda _p: {
         "data": sample_rows,
         "status": STATUS,
     }
@@ -417,7 +417,7 @@ async def test_p0_4_capabilities_matches_all_14_registered_mcp_tools() -> None:
     cap_normal = await get_capabilities(deps=deps)
     cap_map = {t.name: t for t in cap_normal.data.tools}
     assert set(cap_map) == registered_names
-    assert len(cap_map) == 15
+    assert len(cap_map) == 14
     for hg_tool in (
         "list_hidden_gem_candidates",
         "get_hidden_gem_detail",
@@ -432,7 +432,7 @@ async def test_p0_4_capabilities_matches_all_14_registered_mcp_tools() -> None:
     cutoff_store = MemoryBudgetStore(
         [
             UsageEvent(
-                endpoint="/v1/cryptocurrency/listings/latest",
+                endpoint="/v3/cryptocurrency/listings/latest",
                 credit_cost=100,
                 created_at=datetime.now(UTC),
             )

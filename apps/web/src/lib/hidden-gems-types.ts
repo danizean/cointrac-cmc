@@ -88,6 +88,8 @@ export interface CandidateSummary {
   return_24h: number | null;
   return_7d: number | null;
   rs_btc_7d: number | null;
+  rs_btc_7d_geometric_pct?: number | null;
+  rs_btc_7d_arithmetic_pp?: number | null;
   raw_score: number | null;
   adjusted_score: number | null;
   momentum_score?: number | null;
@@ -268,6 +270,7 @@ export interface QualityStatsRow {
   effective_tier: string;
   total_tracked: number;
   evaluated_7d: number;
+  matured_30d_count?: number;
   positive_7d_rate: number | null;
   avg_rel_btc_7d: number | null;
   mean_mae_30d: number | null;
@@ -280,6 +283,8 @@ export interface CandidateFilterParams {
   confidence?: "HIGH" | "MEDIUM" | "LOW" | "INSUFFICIENT" | "";
   eligibility?: string;
   run_id?: string;
+  latest_run_only?: boolean;
+  deduplicate_by_asset?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -299,6 +304,12 @@ export function buildCandidateQueryString(filters: CandidateFilterParams): strin
   if (filters.confidence) qs.set("confidence", filters.confidence);
   if (filters.eligibility) qs.set("eligibility", filters.eligibility);
   if (filters.run_id) qs.set("run_id", filters.run_id);
+  if (typeof filters.latest_run_only === "boolean") {
+    qs.set("latest_run_only", String(filters.latest_run_only));
+  }
+  if (typeof filters.deduplicate_by_asset === "boolean") {
+    qs.set("deduplicate_by_asset", String(filters.deduplicate_by_asset));
+  }
   if (typeof filters.limit === "number" && Number.isFinite(filters.limit)) {
     qs.set("limit", String(filters.limit));
   }
@@ -316,7 +327,7 @@ function eligibilityPriority(status: string): number {
   return 0;
 }
 
-function compareCandidatePriority(a: CandidateSummary, b: CandidateSummary): number {
+export function compareCandidatePriority(a: CandidateSummary, b: CandidateSummary): number {
   const eligDiff =
     eligibilityPriority(b.eligibility_status) - eligibilityPriority(a.eligibility_status);
   if (eligDiff !== 0) return eligDiff;
@@ -345,12 +356,7 @@ export function dedupeCandidatesByAsset(candidates: CandidateSummary[]): Grouped
       grouped.push({ primary, variants: ordered });
     }
   }
-  return grouped.sort((a, b) => {
-    const aScore = typeof a.primary.adjusted_score === "number" ? a.primary.adjusted_score : -1;
-    const bScore = typeof b.primary.adjusted_score === "number" ? b.primary.adjusted_score : -1;
-    if (bScore !== aScore) return bScore - aScore;
-    return compareCandidatePriority(a.primary, b.primary);
-  });
+  return grouped.sort((a, b) => compareCandidatePriority(a.primary, b.primary));
 }
 
 export function pickDefaultScanRunId(scans: ScanRunSummary[]): string | null {

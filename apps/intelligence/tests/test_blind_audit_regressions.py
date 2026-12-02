@@ -291,7 +291,7 @@ async def test_scenario_09_capabilities_matches_14_mcp_tools() -> None:
     registered_tools = await mcp.list_tools()
     mcp_names = {t.name for t in registered_tools}
     assert listed_names == mcp_names
-    assert len(listed_names) == 15
+    assert len(listed_names) == 14
 
 
 @pytest.mark.asyncio
@@ -316,11 +316,11 @@ async def test_scenario_10_11_12_movers_liquidity_momentum_and_rs_consistency() 
     )
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {
+    handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [btc, sol, yzy, nvdab],
         "status": STATUS,
     }
-    handlers["/v2/cryptocurrency/quotes/latest"] = {
+    handlers["/v3/cryptocurrency/quotes/latest"] = {
         "data": {"1": btc, "5426": sol},
         "status": STATUS,
     }
@@ -377,7 +377,7 @@ async def test_scenario_13_14_btc_divergence_two_sided_and_outlier_tail() -> Non
     pippin = _listing(8803, "PIPPIN", "Pippin", c24=240.0, tags=["memes"])
     eth = _listing(1027, "ETH", "Ethereum", c24=2.2)
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {
+    handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [btc, eth, wlfi, pippin],
         "status": STATUS,
     }
@@ -607,7 +607,7 @@ async def test_scenario_18_19_supply_math_compound_spread_and_sector_denominator
         for i in range(2)
     ]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {"data": [BTC, stable, *rwa], "status": STATUS}
+    handlers["/v3/cryptocurrency/listings/latest"] = {"data": [BTC, stable, *rwa], "status": STATUS}
     sec = await analyze_sector_rotation(
         SectorRotationInput(sectors=["rwa"]), deps=envelope_deps(Scripted(handlers))[0]
     )

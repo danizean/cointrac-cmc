@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from app.api.deps import check_mcp_tool_limit, current_mcp_auth
 from app.core.config import get_settings
+from app.quant.hidden_gems import HIDDEN_GEM_SCORE_VERSION
 from app.schemas.envelope import EvidenceEnvelope
 from app.schemas.hidden_gems import (
     DiscoveryTrackType,
@@ -24,7 +25,7 @@ from app.schemas.hidden_gems import (
     TradingHorizonType,
 )
 from app.schemas.tools import (
-    AltcoinSeasonData,
+    SYMBOL_PATH_PATTERN,
     AnalyzeAssetData,
     AnalyzeAssetInput,
     AnalyzeMomentumData,
@@ -77,8 +78,7 @@ mcp = CoinTracMCPServer(
     "CoinTrac Market Intelligence",
     instructions=(
         "Pilih tool dari tugas pengguna. get_market_overview untuk snapshot makro; "
-        "analyze_market_regime untuk label regime; get_altcoin_season_index untuk "
-        "indeks 90 hari altcoin versus Bitcoin; scan_market_movers untuk filter; "
+        "analyze_market_regime untuk label regime; scan_market_movers untuk filter; "
         "detect_market_anomalies untuk outlier; compare_assets untuk 2-8 aset; "
         "analyze_asset untuk satu aset; analyze_momentum untuk beberapa ticker; "
         "analyze_sector_rotation untuk sektor; get_historical_performance untuk risiko "
@@ -301,38 +301,6 @@ async def analyze_market_regime(
 
 @mcp.tool(
     description=(
-        "Pakai tool ini untuk indeks musim altcoin 90 hari. "
-        "Jangan pakai untuk label regime makro. Butuh input quote_currency opsional."
-    ),
-    annotations=_MARKET_TOOL_ANNOTATIONS,
-    structured_output=True,
-)
-async def get_altcoin_season_index(
-    quote_currency: Annotated[
-        str,
-        Field(
-            description=(
-                "Quote currency code for market cap and percent changes (e.g. 'USD'). "
-                "Default: 'USD'."
-            ),
-            min_length=2,
-            max_length=10,
-        ),
-    ] = "USD",
-) -> EvidenceEnvelope[AltcoinSeasonData]:
-    """90-day altcoin season index versus Bitcoin."""
-    validated_quote = _validated_quote("get_altcoin_season_index", quote_currency)
-    return await _tracked(  # type: ignore[return-value]
-        "get_altcoin_season_index",
-        workflows.get_altcoin_season_index(
-            deps=_deps,
-            quote_currency=validated_quote,
-        ),
-    )
-
-
-@mcp.tool(
-    description=(
         "Pakai tool ini untuk menyaring mover dengan aturan likuiditas dan momentum. "
         "Jangan pakai untuk outlier statistik. Butuh input filter opsional dan universe_size."
     ),
@@ -479,6 +447,16 @@ async def scan_market_movers(
             ),
         ),
     ] = False,
+    exclude_chase_profiles: Annotated[
+        bool,
+        Field(
+            description=(
+                "When true, remove coins already in an extended rally (7d at least 50% or "
+                "30d at least 100%), including sharp retracements and potential exhaustion "
+                "of those rallies, before ranking. Default false keeps them and labels the risk."
+            ),
+        ),
+    ] = False,
 ) -> EvidenceEnvelope[ScanMoversData]:
     """Rule-based mover screen."""
     params = _build_input(
@@ -499,6 +477,7 @@ async def scan_market_movers(
         include_leveraged_tokens=include_leveraged_tokens,
         min_trusted_volume_24h_usd=min_trusted_volume_24h_usd,
         exclude_low_liquidity=exclude_low_liquidity,
+        exclude_chase_profiles=exclude_chase_profiles,
     )
     return await _tracked(  # type: ignore[return-value]
         "scan_market_movers", workflows.scan_market_movers(params, deps=_deps)
@@ -969,7 +948,12 @@ async def get_hidden_gem_quality_stats(
     ] = None,
     score_version: Annotated[
         str | None,
-        Field(description="Optional scoring engine version filter, e.g. 'hg-v1.2.0'."),
+        Field(
+            description=(
+                "Optional scoring engine version filter. Stored versions look like "
+                f"'{HIDDEN_GEM_SCORE_VERSION}'. A leading 'hg-' prefix is ignored."
+            )
+        ),
     ] = None,
 ) -> EvidenceEnvelope[HiddenGemQualityStatsData]:
     """Read-only aggregated forward outcome quality stats for the authenticated user."""
@@ -1147,12 +1131,15 @@ def _sanitize_prompt_ticker_list(raw: str, field_name: str, *, multiple: bool) -
     if cleaned_raw.startswith("[") and cleaned_raw.endswith("]"):
         cleaned_raw = cleaned_raw[1:-1]
 
-    ticker_re = re.compile(r"^[A-Za-z0-9]{1,20}$")
-    parts = [
-        piece.strip().strip("\"'").strip().upper()
-        for piece in cleaned_raw.split(",")
-        if piece.strip().strip("\"'").strip()
-    ]
+    ticker_re = re.compile(SYMBOL_PATH_PATTERN)
+    parts = []
+    for piece in cleaned_raw.split(","):
+        part = piece.strip().strip("\"'").strip()
+        if not part:
+            continue
+        if part.isascii():
+            part = part.upper()
+        parts.append(part)
     expected = "'BTC,ETH,SOL'" if multiple else "'BTC'"
     if not parts or (not multiple and len(parts) != 1):
         raise ValueError(

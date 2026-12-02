@@ -139,7 +139,7 @@ async def test_p0_01_capabilities_reports_zero_credits_and_ohlcv_caveat() -> Non
 
 async def test_p0_02_03_07_field_provenance_and_source_timestamps_across_tools() -> None:
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
     handlers[OHLCV] = history
     deps, _ = envelope_deps(Scripted(handlers), denied={OHLCV})
 
@@ -148,7 +148,7 @@ async def test_p0_02_03_07_field_provenance_and_source_timestamps_across_tools()
     assert overview.field_provenance["macro_global"].availability == "AVAILABLE"
     assert (
         overview.field_provenance["top50_breadth"].endpoint
-        == "/v1/cryptocurrency/listings/latest"
+        == "/v3/cryptocurrency/listings/latest"
     )
     assert overview.evidence.source_timestamps
 
@@ -170,7 +170,7 @@ async def test_p0_02_03_07_field_provenance_and_source_timestamps_across_tools()
 
 async def test_p0_06_map_400_translates_to_symbol_not_found_and_skips_quotes() -> None:
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
     gateway = ClientErrorMapGateway(handlers)
     deps, _ = envelope_deps(gateway, denied={OHLCV})
 
@@ -257,7 +257,7 @@ def test_p0_04_05_derivatives_excludes_zero_oi_positive_volume_from_denominator(
 
 async def test_p0_04_05_derivatives_isolates_market_wide_liquidations_from_asset() -> None:
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
     handlers["/v5/cryptocurrency/derivatives/market-pairs/list/latest"] = {
         "data": {
             "id": 5426,
@@ -332,7 +332,13 @@ async def test_p0_04_05_derivatives_isolates_market_wide_liquidations_from_asset
     assert res.data.derivatives_venues.attribution == "not_asset_specific"
     assert res.field_provenance is not None
     assert res.field_provenance["asset_liquidations_24h"].availability == "UNAVAILABLE_SOURCE"
-    assert res.field_provenance["funding_rate_aggregate"].availability == "NOT_APPLICABLE"
+    funding_prov = res.field_provenance["funding_rate_aggregate"]
+    if res.data.funding_rate is None:
+        assert funding_prov.availability == "NOT_APPLICABLE"
+    else:
+        assert funding_prov.availability == "AVAILABLE"
+        assert funding_prov.reason_code == "OI_WEIGHTED_REPORTED_INTERVAL_NOT_NORMALIZED"
+        assert any("not normalized" in note.lower() for note in res.limitations)
     assert res.field_provenance["open_interest_sampled"].availability == "AVAILABLE"
 
 
@@ -352,7 +358,7 @@ def test_p0_08_classify_asset_universe_covers_all_buckets() -> None:
 
 async def test_p0_10_evidence_draft_persists_methodology_version_and_request_params() -> None:
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
     deps, evidence = envelope_deps(Scripted(handlers), denied={OHLCV})
 
     env = await analyze_asset(AnalyzeAssetInput(symbol="SOL", quote_currency="EUR"), deps=deps)
@@ -491,7 +497,7 @@ async def test_p1_02_momentum_exposes_cumulative_spread_and_normalized_daily_rat
         rel_tol=1e-12,
     )
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
     deps, _ = envelope_deps(Scripted(handlers), denied={OHLCV})
 
     res = await analyze_momentum(AnalyzeMomentumInput(symbols=["SOL", "BTC"]), deps=deps)
@@ -525,7 +531,7 @@ async def test_p1_04_anomalies_marks_price_not_directional_and_warns_on_illiquid
         for i in range(12)
     ]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, thin, *peers)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, thin, *peers)
     deps, _ = envelope_deps(Scripted(handlers))
 
     res = await detect_market_anomalies(DetectAnomaliesInput(universe_size=50), deps=deps)
@@ -582,7 +588,7 @@ async def test_p1_06_sector_rotation_discloses_overlap_and_non_additive_volume_s
         tags=["defi", "layer-1", "real-world-assets"],
     )
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AAVE, multi_tag)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AAVE, multi_tag)
     deps, _ = envelope_deps(Scripted(handlers))
 
     res = await analyze_sector_rotation(
@@ -610,8 +616,8 @@ def test_p1_07_supply_and_valuation_ratios_fail_safe_on_zero_denominators() -> N
 
 async def test_section_8_cross_tool_reconciliation_shared_fixtures() -> None:
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX, AAVE, WILD)
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX, AAVE, WILD)
     deps, _ = envelope_deps(Scripted(handlers), denied={OHLCV})
 
     overview, asset_btc, regime, movers, mom, comp = await asyncio.gather(
@@ -704,7 +710,7 @@ async def test_section_7_4_deep_scan_downgrades_under_conservation_budget(
     store = MemoryBudgetStore(
         initial_events=[
             UsageEvent(
-                endpoint="/v1/cryptocurrency/listings/latest",
+                endpoint="/v3/cryptocurrency/listings/latest",
                 credit_cost=860,
                 created_at=ADAPTER_NOW,
             )
@@ -720,7 +726,7 @@ async def test_section_7_4_deep_scan_downgrades_under_conservation_budget(
     install_tier_detector(detector)
     try:
         handlers = common_handlers()
-        handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX)
+        handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX)
         deps, _ = envelope_deps(Scripted(handlers))
         res = await scan_market_movers(ScanMoversInput(deep_scan=True, limit=10), deps=deps)
         assert any(

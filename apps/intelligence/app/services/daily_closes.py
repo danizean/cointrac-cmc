@@ -3,8 +3,9 @@
 The first observation stored for a canonical `cmc_id` and UTC date is immutable.
 Later snapshots for that key are ignored. The UTC date comes from the CMC quote
 or status timestamp when that timestamp exists, and `retrieved_at` is stored
-separately. Nothing is backfilled. These rows are observed listing references,
-not official CoinMarketCap OHLCV closes.
+separately. Listings history is not reconstructed. A successful
+`/v5/cryptocurrency/ohlcv/historical` read may be retained under
+`cmc_v5_ohlcv_historical` so a later plan refusal can reuse that official series.
 """
 
 from __future__ import annotations
@@ -23,8 +24,9 @@ from app.adapters.normalizer import as_float, listing_rows, quote_of
 logger = logging.getLogger("cointrac.daily_closes")
 
 DAILY_CLOSE_SOURCE = "cmc_listings_snapshot_observed_reference"
+OHLCV_DAILY_CLOSE_SOURCE = "cmc_v5_ohlcv_historical"
 MIN_WAREHOUSE_DAYS = 30
-TOP_200_LISTINGS_ENDPOINT = "/v1/cryptocurrency/listings/latest"
+TOP_200_LISTINGS_ENDPOINT = "/v3/cryptocurrency/listings/latest"
 
 
 @dataclass(frozen=True)
@@ -240,6 +242,53 @@ def extract_daily_closes_from_listings(
     if not deduped and utc_date:
         return []
     return list(deduped.values())
+
+
+def rows_from_ohlcv_points(
+    cmc_id: int,
+    points: Sequence[tuple[datetime, float]],
+    *,
+    retrieved_at: datetime,
+) -> list[DailyCloseRow]:
+    """One retained official daily close per UTC date. The last point of that day wins."""
+    if cmc_id <= 0:
+        return []
+    retrieved = _as_utc(retrieved_at)
+    deduped: dict[date, DailyCloseRow] = {}
+    for stamp, close in points:
+        if not math.isfinite(close) or close <= 0:
+            continue
+        observed = _as_utc(stamp)
+        deduped[observed.date()] = DailyCloseRow(
+            cmc_id=cmc_id,
+            utc_date=observed.date(),
+            close_price=close,
+            market_cap=None,
+            volume_24h=None,
+            source=OHLCV_DAILY_CLOSE_SOURCE,
+            observed_at=observed,
+            source_timestamp=observed,
+            retrieved_at=retrieved,
+        )
+    return [deduped[day] for day in sorted(deduped)]
+
+
+async def retain_ohlcv_daily_closes(
+    store: DailyCloseStore,
+    cmc_id: int,
+    points: Sequence[tuple[datetime, float]],
+    *,
+    retrieved_at: datetime,
+) -> int:
+    """Insert missing official OHLCV days. An existing day is left unchanged."""
+    rows = rows_from_ohlcv_points(cmc_id, points, retrieved_at=retrieved_at)
+    if not rows:
+        return 0
+    try:
+        return await store.upsert_many(rows)
+    except Exception as exc:
+        logger.warning("ohlcv daily close retain failed (%s)", exc.__class__.__name__)
+        return 0
 
 
 def snapshot_source_date(snapshot: StoredSnapshot) -> date:

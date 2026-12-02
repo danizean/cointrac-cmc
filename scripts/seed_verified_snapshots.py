@@ -156,19 +156,19 @@ async def seed() -> int:
         await call(client, "/v3/fear-and-greed/latest", {}, "fear-and-greed/latest")
         await call(
             client,
-            "/v1/cryptocurrency/listings/latest",
+            "/v3/cryptocurrency/listings/latest",
             {"start": 1, "limit": 50, "convert": "USD"},
             "listings/latest (top 50)",
         )
         await call(
             client,
-            "/v1/cryptocurrency/listings/latest",
+            "/v3/cryptocurrency/listings/latest",
             {"start": 1, "limit": 150, "convert": "USD"},
             "listings/latest (top 150)",
         )
         listings_200 = await call(
             client,
-            "/v1/cryptocurrency/listings/latest",
+            "/v3/cryptocurrency/listings/latest",
             {"start": 1, "limit": 200, "convert": "USD"},
             "listings/latest (top 200)",
         )
@@ -222,7 +222,7 @@ async def seed() -> int:
             id_csv = ",".join(str(cid) for cid in ordered_ids)
             await call(
                 client,
-                "/v2/cryptocurrency/quotes/latest",
+                "/v3/cryptocurrency/quotes/latest",
                 {"id": id_csv, "convert": "USD"},
                 f"quotes/latest ({len(ordered_ids)} major assets)",
             )
@@ -237,7 +237,7 @@ async def seed() -> int:
         if demo_ids:
             await call(
                 client,
-                "/v2/cryptocurrency/quotes/latest",
+                "/v3/cryptocurrency/quotes/latest",
                 {"id": ",".join(str(cid) for cid in demo_ids), "convert": "USD"},
                 "quotes/latest (SOL/AVAX/NEAR/BTC preset)",
             )

@@ -85,7 +85,9 @@ export function SettingsConsole() {
     if (!initializedRef.current) {
       initializedRef.current = true;
       if (deskCacheFresh(PROFILE_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
-        setInitialFetchDone(true);
+        void Promise.resolve().then(() => {
+          if (mountedRef.current) setInitialFetchDone(true);
+        });
       } else {
         void Promise.resolve().then(() => void loadProfile(false));
       }

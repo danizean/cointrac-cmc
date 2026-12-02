@@ -350,8 +350,13 @@ export function WorkspaceShell({
     try {
       const cached = sessionStorage.getItem("ct_super_admin");
       if (cached === "1") {
-        setDiscoveredAdmin(true);
-        return;
+        const cacheTimer = window.setTimeout(() => {
+          if (!cancelled) setDiscoveredAdmin(true);
+        }, 0);
+        return () => {
+          cancelled = true;
+          window.clearTimeout(cacheTimer);
+        };
       }
       if (cached === "0") return;
     } catch {

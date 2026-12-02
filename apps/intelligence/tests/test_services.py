@@ -201,8 +201,8 @@ def common_handlers() -> dict[str, object]:
             "data": [{"value": 60, "value_classification": "Greed"}],
             "status": STATUS,
         },
-        "/v1/cryptocurrency/listings/latest": listings(BTC, ETH, SOL, AAVE),
-        "/v2/cryptocurrency/quotes/latest": quotes,
+        "/v3/cryptocurrency/listings/latest": listings(BTC, ETH, SOL, AAVE),
+        "/v3/cryptocurrency/quotes/latest": quotes,
         "/v2/cryptocurrency/info": {
             "data": {"5426": {"id": 5426, "tags": ["layer-1"]}},
             "status": STATUS,
@@ -247,7 +247,7 @@ async def test_market_overview_envelope() -> None:
 @pytest.mark.asyncio
 async def test_scan_movers_filters_parabolic_names() -> None:
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(
         BTC,
         coin(5426, "SOL", 6, market_cap=2_000_000_000, volume=200_000_000),
         coin(99, "PUMP", 80, market_cap=2_000_000_000, volume=200_000_000),
@@ -311,7 +311,7 @@ async def test_detect_anomalies_finds_divergence_and_outlier() -> None:
         coin(10 + index, f"C{index}", 1.0, market_cap=100, volume=10.0 * (index + 1))
         for index in range(5)
     ]
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(
         coin(1, "BTC", -9.0, market_cap=100, volume=25),
         *calm,
         coin(999, "WILD", 20.0, market_cap=100, volume=10_000),
@@ -366,10 +366,17 @@ async def test_historical_without_ohlcv_is_tier_restricted() -> None:
     gateway = Scripted(common_handlers(), denied={OHLCV})
     deps, evidence = envelope_deps(gateway, {OHLCV})
     result = await get_historical_performance(HistoricalPerformanceInput(symbol="SOL"), deps=deps)
-    assert_evidence(result, evidence, "get_historical_performance")
+    assert result.tool == "get_historical_performance"
+    assert result.evidence.evidence_id.startswith("ev_")
+    assert result.evidence.cmc_endpoints_called == []
+    assert OHLCV in result.evidence.cmc_endpoints_skipped
+    assert result.methodology.annualization_basis == "365d"
+    assert evidence.records[-1].evidence_id == result.evidence.evidence_id
+    assert evidence.records[-1].endpoints_called == []
     assert result.status == EvidenceStatus.TIER_RESTRICTED
     assert result.data.annualized_volatility is None
     assert any("unavailable" in note for note in result.limitations)
+    assert any(action.suggested_tool == "analyze_momentum" for action in result.agent_actions)
 
 
 @pytest.mark.asyncio
@@ -459,7 +466,7 @@ async def test_shared_listings_universe_reuses_single_cmc_call_and_slices_top50(
         captured_limits.append(params.get("limit"))
         return listings(*universe)
 
-    handlers["/v1/cryptocurrency/listings/latest"] = handle_listings
+    handlers["/v3/cryptocurrency/listings/latest"] = handle_listings
     deps, _evidence = envelope_deps(Scripted(handlers))
 
     overview = await get_market_overview(deps=deps)
@@ -599,9 +606,13 @@ async def test_derivatives_v5_nested_parser_preserves_pairs_and_documents_limits
     assert result.data.sampled_pair_count == 3
     assert result.data.open_interest_pairs_included == 2
     assert result.data.outlier_pairs_excluded == 1
-    assert result.data.open_interest == pytest.approx(5641269746.74 + 1074157885.57)
-    # Cross-exchange funding rate must NOT be blindly aggregated without funding intervals
-    assert result.data.funding_rate is None
+    included_oi = 5641269746.74 + 1074157885.57
+    assert result.data.open_interest == pytest.approx(included_oi)
+    # Included pairs only. The mean keeps each venue's reported interval and is not an 8h rate.
+    expected_funding = (
+        5641269746.74 * 4.806e-05 + 1074157885.57 * -3.030721e-06
+    ) / included_oi
+    assert result.data.funding_rate == pytest.approx(expected_funding)
     # Market-wide liquidations must NOT be attributed to a single asset
     assert result.data.liquidations_24h is None
     assert len(result.data.market_pairs) == 3
@@ -611,7 +622,7 @@ async def test_derivatives_v5_nested_parser_preserves_pairs_and_documents_limits
     joined_limits = " ".join(result.limitations)
     assert "3 of 183" in joined_limits
     assert "SunX" in joined_limits
-    assert "funding intervals" in joined_limits
+    assert "not normalized" in joined_limits
     assert "liquidations_24h" in joined_limits
 
 
@@ -909,7 +920,7 @@ async def test_byok_401_429_5xx_do_not_cache_denied_and_report_accurate_status()
 @pytest.mark.asyncio
 async def test_momentum_score_is_identical_across_scan_compare_and_momentum() -> None:
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX, AAVE)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, AVAX, AAVE)
     deps, _evidence = envelope_deps(Scripted(handlers))
 
     scanned = await scan_market_movers(ScanMoversInput(limit=10), deps=deps)
@@ -1064,7 +1075,7 @@ async def test_sector_book_db_loading_threshold_and_overlap_disclosure() -> None
     l1_coins = [coin(400 + i, f"L{i}", 3.0, change_7d=7.0, tags=["layer-1"]) for i in range(5)]
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(*defi_coins, overlap_coin, rwa_only)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(*defi_coins, overlap_coin, rwa_only)
     handlers[CATEGORY] = {"data": {"coins": l1_coins}, "status": STATUS}
 
     deps = ServiceDeps(
@@ -1081,7 +1092,9 @@ async def test_sector_book_db_loading_threshold_and_overlap_disclosure() -> None
     )
     by_slug = {item.sector_slug: item for item in result.data.sectors}
     assert by_slug["defi"].sample_sufficient is True
-    assert by_slug["defi"].rotation_signal == "LEADING"
+    # DeFi's median matches the listing-page median, so matched excess is zero.
+    assert by_slug["defi"].rotation_signal == "NEUTRAL"
+    assert by_slug["defi"].rotation_rule == "excess_flat"
     assert by_slug["defi"].taxonomy_source == "listings_tag_fallback"
     assert by_slug["layer-1"].taxonomy_source == "cmc_category"
     assert by_slug["layer-1"].sample_sufficient is True
@@ -1121,7 +1134,7 @@ async def test_market_regime_service_surfaces_signal_conflict_on_audit_snapshot(
         coin(1, "BTC", 5.0),
         *[coin(100 + i, f"A{i}", 3.0 if i < 46 else -1.0) for i in range(49)],
     ]
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(*rally_rows)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(*rally_rows)
     deps, _evidence = envelope_deps(Scripted(handlers))
 
     result = await analyze_market_regime(deps=deps)
@@ -1172,7 +1185,7 @@ async def test_stablecoin_hygiene_excludes_stables_and_preserves_unknown() -> No
         tags=["stablecoin-protocol"],
     )
     unknown_tag_coin = coin(77777, "MYST", 3.0, change_7d=6.0, change_30d=9.0, tags=[])
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(
         BTC,
         SOL,
         AVAX,
@@ -1227,12 +1240,12 @@ async def test_anomaly_thresholds_unaffected_by_stablecoins_and_classify_volume_
     ]
 
     h_clean = common_handlers()
-    h_clean["/v1/cryptocurrency/listings/latest"] = listings(*base_non_stables)
+    h_clean["/v3/cryptocurrency/listings/latest"] = listings(*base_non_stables)
     d_clean, _ = envelope_deps(Scripted(h_clean))
     res_clean = await detect_market_anomalies(DetectAnomaliesInput(universe_size=50), deps=d_clean)
 
     h_mixed = common_handlers()
-    h_mixed["/v1/cryptocurrency/listings/latest"] = listings(*base_non_stables, *twenty_stables)
+    h_mixed["/v3/cryptocurrency/listings/latest"] = listings(*base_non_stables, *twenty_stables)
     d_mixed, _ = envelope_deps(Scripted(h_mixed))
     res_mixed = await detect_market_anomalies(DetectAnomaliesInput(universe_size=50), deps=d_mixed)
 
@@ -1255,7 +1268,7 @@ async def test_anomaly_thresholds_unaffected_by_stablecoins_and_classify_volume_
 
     # Insufficient sample (< 5 eligible non-stablecoins) explicitly withheld
     h_tiny = common_handlers()
-    h_tiny["/v1/cryptocurrency/listings/latest"] = listings(*base_non_stables[:3], *twenty_stables)
+    h_tiny["/v3/cryptocurrency/listings/latest"] = listings(*base_non_stables[:3], *twenty_stables)
     d_tiny, _ = envelope_deps(Scripted(h_tiny))
     res_tiny = await detect_market_anomalies(DetectAnomaliesInput(universe_size=50), deps=d_tiny)
     assert res_tiny.status == EvidenceStatus.INSUFFICIENT_DATA
@@ -1290,7 +1303,7 @@ async def test_scan_market_movers_flags_pieverse_multi_horizon_risk_and_missing_
     fresh_token["quote"]["USD"]["percent_change_30d"] = None  # type: ignore[index]
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, pieverse, fresh_token)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, pieverse, fresh_token)
     deps, _ = envelope_deps(Scripted(handlers))
 
     res = await scan_market_movers(ScanMoversInput(max_24h_gain_pct=18, limit=10), deps=deps)
@@ -1304,7 +1317,7 @@ async def test_cross_tool_momentum_parity_includes_analyze_asset_inputs() -> Non
     from app.quant.metrics import composite_momentum_score
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, SOL, AVAX)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, SOL, AVAX)
     deps, _ = envelope_deps(Scripted(handlers))
 
     asset = await analyze_asset(AnalyzeAssetInput(symbol="SOL"), deps=deps)
@@ -1353,12 +1366,12 @@ def test_summarize_calls_data_mode_semantics_across_all_combinations() -> None:
     assert all_cached.cache_hit is True
     assert not any("Mixed data sources" in item for item in all_cached.limitations)
 
-    # 3. Mixed LIVE + CACHED -> conservative CACHED (never LIVE!) + explicit mixed limitation
+    # 3. Mixed LIVE + CACHED stays LIVE because a network call happened, with a mixed-source note.
     mixed = summarize_calls(
         [CallRecord("/quotes", {}, live_meta), CallRecord("/info", {}, cached_meta)],
         NOW,
     )
-    assert mixed.data_mode == "CACHED"
+    assert mixed.data_mode == "LIVE"
     assert mixed.cache_hit is False
     assert set(mixed.source_timestamps.keys()) == {"/quotes", "/info"}
     assert any("Mixed data sources" in item for item in mixed.limitations)
@@ -1417,7 +1430,7 @@ async def test_analyze_asset_vs_analyze_momentum_parity_and_missing_60d() -> Non
         return payload
 
     handlers_partial = common_handlers()
-    handlers_partial["/v2/cryptocurrency/quotes/latest"] = quotes_missing_60d
+    handlers_partial["/v3/cryptocurrency/quotes/latest"] = quotes_missing_60d
     deps_partial, _ = envelope_deps(Scripted(handlers_partial))
 
     asset_partial = await analyze_asset(AnalyzeAssetInput(symbol="SOL"), deps=deps_partial)
@@ -1475,7 +1488,7 @@ async def test_scan_movers_structured_multi_horizon_risk_and_max_7d_filter() -> 
     missing_7d["quote"]["USD"]["percent_change_7d"] = None  # type: ignore[index]
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(
         BTC, night, pieverse, extended, missing_7d
     )
     deps, _ = envelope_deps(Scripted(handlers))
@@ -1513,7 +1526,7 @@ async def test_anomaly_hit_structured_direction_without_trading_advice() -> None
         coin(9001, "TRUMP", 45.0, market_cap=1_000_000_000, volume=2_500_000_000, tags=["memes"]),
     ]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(*universe)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(*universe)
     deps, _ = envelope_deps(Scripted(handlers))
 
     result = await detect_market_anomalies(DetectAnomaliesInput(universe_size=50), deps=deps)
@@ -1813,7 +1826,7 @@ async def test_qa_regressions_oauth_persistence_losers_corrupt_quotes_and_deriva
         tags=["defi"],
     )
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, slx)
+    handlers["/v3/cryptocurrency/listings/latest"] = listings(BTC, ETH, SOL, slx)
     deps, _ = envelope_deps(Scripted(handlers))
 
     ov = await get_market_overview(deps=deps)

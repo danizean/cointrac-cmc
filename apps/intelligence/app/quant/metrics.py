@@ -158,6 +158,23 @@ def geometric_relative_strength(
     return ((num / denom) - 1.0) * 100.0
 
 
+def arithmetic_rs_from_geometric(
+    asset_change: float | None,
+    geometric_excess: float | None,
+) -> float | None:
+    """Recover the arithmetic spread from an asset return and its geometric excess."""
+    if asset_change is None or geometric_excess is None:
+        return None
+    if not math.isfinite(asset_change) or not math.isfinite(geometric_excess):
+        return None
+    geometric_factor = 1.0 + (geometric_excess / 100.0)
+    asset_factor = 1.0 + (asset_change / 100.0)
+    if geometric_factor <= 0.0 or asset_factor <= 0.0:
+        return None
+    benchmark_change = ((asset_factor / geometric_factor) - 1.0) * 100.0
+    return asset_change - benchmark_change
+
+
 def acceleration_7d_vs_30d(change_7d: float | None, change_30d: float | None) -> float | None:
     """Cumulative 7d minus 30d return spread (pp); kept for backward compatibility."""
     return relative_strength(change_7d, change_30d)

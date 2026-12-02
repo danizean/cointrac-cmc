@@ -29,6 +29,7 @@ import {
   formatDurationMs,
   formatInteger,
   formatPct,
+  formatPp,
   formatQuoteCurrency,
   formatUtc,
   pctToneClass,
@@ -314,7 +315,7 @@ export function OverviewView({
                   overview?.btc_dominance_change_24h,
               )}`}
             >
-              {formatPct(
+              {formatPp(
                 regime?.btc_dominance_change_24h ??
                   overview?.btc_dominance_change_24h,
                 { signed: true },

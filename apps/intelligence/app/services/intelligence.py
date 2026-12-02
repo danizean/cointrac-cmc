@@ -44,31 +44,9 @@ from app.adapters.normalizer import (
     parse_rwa_universe,
     performance_rows,
     quote_of,
+    tag_labels,
 )
 from app.core.config import get_settings
-from app.quant.altseason import (
-    ALTCOIN_SEASON_MIN_INDEX,
-    ALTSEASON_METHODOLOGY_VERSION,
-    BITCOIN_SEASON_MAX_INDEX,
-    EXCLUDED_UNIVERSE_CLASSES,
-    MIN_ALT_SAMPLE,
-    TARGET_ALT_SAMPLE,
-    AltcoinQuote,
-    compute_altcoin_season,
-)
-from app.quant.dex_profile import (
-    KLINE_CANDLES,
-    PLATFORM_LIST,
-    POOLS,
-    SECURITY,
-    bind_platforms,
-    contracts_from_info,
-    _number as _dex_number,
-    parse_security,
-    parse_top_pool,
-    platform_index,
-    security_block_reason,
-)
 from app.quant.anomalies import (
     ANOMALY_METHODOLOGY_VERSION,
     DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
@@ -79,6 +57,21 @@ from app.quant.anomalies import (
     log_volume_to_mcap,
     modified_zscores,
     standard_zscores,
+)
+from app.quant.dex_profile import (
+    KLINE_CANDLES,
+    PLATFORM_LIST,
+    POOLS,
+    SECURITY,
+    bind_platforms,
+    contracts_from_info,
+    parse_security,
+    parse_top_pool,
+    platform_index,
+    security_block_reason,
+)
+from app.quant.dex_profile import (
+    _number as _dex_number,
 )
 from app.quant.metrics import (
     METRICS_METHODOLOGY_VERSION,
@@ -111,6 +104,8 @@ from app.quant.regime import (
 from app.quant.screening import (
     DEFAULT_MIN_TRUSTED_VOL_TO_MCAP,
     DEFAULT_MIN_TRUSTED_VOLUME_24H_USD,
+    EXTENDED_7D_PCT,
+    EXTENDED_30D_PCT,
     MOMENTUM_METHODOLOGY_VERSION,
     UNIVERSE_POLICY_VERSION,
     UniverseAsset,
@@ -128,6 +123,7 @@ from app.quant.sectors import (
     classify_rotation_signal,
     excess_return,
     market_median_benchmark,
+    rotation_decision_rule,
     timestamps_aligned,
 )
 from app.schemas.envelope import (
@@ -158,17 +154,15 @@ from app.schemas.tools import (
     DerivativesAnalysisInput,
     DerivativesVenuesContext,
     DerivativeVenueBrief,
+    DetectAnomaliesData,
+    DetectAnomaliesInput,
     DexContractData,
     DexPoolData,
     DexProfileData,
     DexSecurityData,
-    DetectAnomaliesData,
-    DetectAnomaliesInput,
-    AltcoinSeasonData,
-    AltcoinSeasonExclusions,
-    HolderTrendData,
     HistoricalPerformanceData,
     HistoricalPerformanceInput,
+    HolderTrendData,
     MarketOverviewData,
     MarketQualityClass,
     MarketRegimeData,
@@ -189,9 +183,11 @@ from app.schemas.tools import (
 from app.services.daily_closes import (
     DAILY_CLOSE_SOURCE,
     MIN_WAREHOUSE_DAYS,
+    OHLCV_DAILY_CLOSE_SOURCE,
     DailyCloseRow,
     DailyCloseStore,
     SupabaseDailyCloseStore,
+    retain_ohlcv_daily_closes,
 )
 from app.services.evidence import (
     CallRecord,
@@ -209,7 +205,20 @@ GLOBAL_HISTORICAL = "/v1/global-metrics/quotes/historical"
 FEAR = "/v3/fear-and-greed/latest"
 FEAR_HISTORICAL = "/v3/fear-and-greed/historical"
 HISTORICAL_TREND_TTL_SECONDS = 86400  # 24h cache per CMC credit budget; >6h skew triggers warning
-LISTINGS = "/v1/cryptocurrency/listings/latest"
+
+
+def _historical_context_window() -> str:
+    """Observation-window text generated from the same constants the runtime uses."""
+    ttl_hours = HISTORICAL_TREND_TTL_SECONDS / 3600
+    return (
+        "latest; 7d-30d daily historical context "
+        f"({ttl_hours:.0f}h TTL cached; skew above "
+        f"{DEFAULT_MAX_HISTORICAL_SKEW_HOURS:.0f}h marks that history stale "
+        "and not comparable with live 24h quotes)"
+    )
+
+
+LISTINGS = "/v3/cryptocurrency/listings/latest"
 TRENDING_LATEST = "/v1/cryptocurrency/trending/latest"
 TRENDING_GAINERS = "/v1/cryptocurrency/trending/gainers-losers"
 TRENDING_VISITED = "/v1/cryptocurrency/trending/most-visited"
@@ -218,7 +227,7 @@ AIRDROPS = "/v1/cryptocurrency/airdrops"
 HOLDERS_TREND = "/v1/dex/holders/trend/list"
 _STARTUP_LISTS = (TRENDING_LATEST, TRENDING_GAINERS, TRENDING_VISITED, LISTINGS_NEW)
 _ATTENTION_LIMIT = 50
-QUOTES = "/v2/cryptocurrency/quotes/latest"
+QUOTES = "/v3/cryptocurrency/quotes/latest"
 INFO = "/v2/cryptocurrency/info"
 OHLCV = "/v5/cryptocurrency/ohlcv/historical"
 PERFORMANCE = "/v2/cryptocurrency/price-performance-stats/latest"
@@ -916,6 +925,9 @@ async def get_market_overview(
         btc_dominance=btc_dom,
         eth_dominance=eth_dom,
         btc_dominance_change_24h=metrics.get("btc_dominance_change_24h"),
+        btc_dominance_change_24h_pp=metrics.get("btc_dominance_change_24h"),
+        btc_dominance_change_7d_pp=global_trends.get("btc_dominance_change_7d"),
+        btc_dominance_change_30d_pp=global_trends.get("btc_dominance_change_30d"),
         fear_greed_value=fg_bounded,
         fear_greed_classification=fg_label if fg_bounded is not None else None,
         top50_breadth_positive_pct=top50_breadth,
@@ -947,7 +959,10 @@ async def get_market_overview(
         )
         overview_notes.append(
             f"7d/30d historical context lags live quotes by {skew_hours:.1f}h; "
-            "short-term 24h readings and 7d/30d series reflect different observation times."
+            "those series are not comparable with live 24h quotes. "
+            f"Historical TTL is {HISTORICAL_TREND_TTL_SECONDS}s "
+            f"({HISTORICAL_TREND_TTL_SECONDS / 3600:.0f}h) for credit budget, "
+            f"while the skew SLA is {DEFAULT_MAX_HISTORICAL_SKEW_HOURS:.0f}h."
         )
     hist_prov = _endpoint_provenance(
         collector,
@@ -981,7 +996,7 @@ async def get_market_overview(
         f"Market overview in {quote_currency}.",
         data,
         ["total_market_cap", "fear_greed", "top50_breadth", "historical_trends_7d_30d"],
-        "latest; 7d-30d daily historical context (6h TTL cached)",
+        _historical_context_window(),
         [],
         collector,
         bound,
@@ -997,6 +1012,7 @@ async def get_market_overview(
         request_parameters={"quote_currency": quote_currency},
         field_provenance=field_prov,
         warnings=overview_warnings,
+        freshness_override=Freshness.STALE if hist_skewed else None,
     )
 
 
@@ -1088,7 +1104,10 @@ async def _startup_attention(
     bound: ServiceDeps,
 ) -> tuple[dict[int, int], dict[int, int], dict[int, int], set[int] | None, list[str]]:
     notes: list[str] = []
-    if not all(_capability_allows(bound, endpoint, collector.override) for endpoint in _STARTUP_LISTS):
+    if not all(
+        _capability_allows(bound, endpoint, collector.override)
+        for endpoint in _STARTUP_LISTS
+    ):
         notes.append(
             "CMC trending, gainers, most-visited, and new listings are outside the current plan."
         )
@@ -1159,12 +1178,11 @@ async def scan_market_movers(
     excluded_stables = 0
     excluded_tokenized_equities = 0
     excluded_leveraged_tokens = 0
+    excluded_benchmark = 0
     unknown_class_count = 0
     corrupt_excluded = 0
     universe_class_counts: dict[str, int] = {}
     for row in rows:
-        if row.get("symbol") == "BTC":
-            continue
         tags = _raw_tags(row)
         stable_cls = classify_stablecoin(tags)
         u_cls = classify_asset_universe(
@@ -1173,6 +1191,9 @@ async def scan_market_movers(
             name=_text(row, "name"),
         )
         universe_class_counts[u_cls] = universe_class_counts.get(u_cls, 0) + 1
+        if row.get("symbol") == "BTC":
+            excluded_benchmark += 1
+            continue
         if stable_cls == "verified_stablecoin" or u_cls == "verified_stablecoin":
             excluded_stables += 1
             continue
@@ -1195,6 +1216,7 @@ async def scan_market_movers(
         if params.min_trusted_volume_24h_usd is not None
         else DEFAULT_MIN_TRUSTED_VOLUME_24H_USD
     )
+    dropped_chase: list[str] = []
     screened = screen_movers(
         eligible_universe,
         btc_percent_change_7d=btc_7d,
@@ -1208,6 +1230,8 @@ async def scan_market_movers(
         limit=params.limit,
         min_trusted_volume_24h_usd=trusted_vol_floor,
         exclude_low_liquidity=params.exclude_low_liquidity,
+        exclude_chase_profiles=params.exclude_chase_profiles,
+        dropped_chase=dropped_chase,
     )
     data = ScanMoversData(
         quote_currency=params.quote_currency,
@@ -1247,8 +1271,12 @@ async def scan_market_movers(
                 "movers": [
                     row.model_copy(
                         update={
-                            "trending_rank": trending.get(row.cmc_id) if row.cmc_id is not None else None,
-                            "gainer_rank": gainers.get(row.cmc_id) if row.cmc_id is not None else None,
+                            "trending_rank": (
+                                trending.get(row.cmc_id) if row.cmc_id is not None else None
+                            ),
+                            "gainer_rank": (
+                                gainers.get(row.cmc_id) if row.cmc_id is not None else None
+                            ),
                             "most_visited_rank": (
                                 visited.get(row.cmc_id) if row.cmc_id is not None else None
                             ),
@@ -1266,6 +1294,31 @@ async def scan_market_movers(
     notes: list[str] = []
     notes.extend(scan_notes)
     notes.extend(attention_notes)
+    if excluded_benchmark > 0:
+        notes.append(
+            "BTC is excluded from mover rankings because it is the relative-strength "
+            f"benchmark (excluded_benchmark={excluded_benchmark}). A market-cap filter "
+            "therefore cannot return BTC."
+        )
+    if params.exclude_chase_profiles:
+        shown = dropped_chase[:20]
+        extra = len(dropped_chase) - len(shown)
+        removed = ", ".join(shown) if shown else "none"
+        if extra > 0:
+            removed = f"{removed}, and {extra} more"
+        notes.append(
+            "Anti-chase profile filter removed coins whose 7d return is at least "
+            f"{EXTENDED_7D_PCT:.0f}% or whose 30d return is at least {EXTENDED_30D_PCT:.0f}%, "
+            "including sharp retracements and potential exhaustion of those rallies, "
+            f"before ranking. Removed: {removed}."
+        )
+    if params.quote_currency != "USD" and (
+        params.min_market_cap_usd is not None or params.min_volume_24h_usd is not None
+    ):
+        notes.append(
+            "Market-cap and volume floors were applied in "
+            f"{params.quote_currency} units. They were not converted to USD."
+        )
     if excluded_stables > 0:
         notes.append(
             f"{excluded_stables} verified stablecoin(s) excluded from directional mover "
@@ -1369,6 +1422,33 @@ async def scan_market_movers(
             "universe_requested": params.universe_size,
             "universe_scanned": len(rows),
             "universe_eligible": len(eligible_universe),
+            "universe_accounted": (
+                len(eligible_universe)
+                + excluded_benchmark
+                + excluded_stables
+                + excluded_tokenized_equities
+                + excluded_leveraged_tokens
+                + corrupt_excluded
+            ),
+            "excluded_benchmark": excluded_benchmark,
+            "benchmark_symbol": "BTC",
+            "eligibility_definition": (
+                "scanned minus benchmark BTC, verified stablecoins, tokenized equities "
+                "(unless opted in), leveraged tokens (unless opted in), and corrupt quotes. "
+                "detect_market_anomalies keeps BTC in its eligible population."
+            ),
+            "filters_applied": {
+                "min_market_cap_usd": params.min_market_cap_usd,
+                "min_volume_24h_usd": params.min_volume_24h_usd,
+                "min_vol_to_mcap": params.min_vol_to_mcap,
+                "min_rs_vs_btc_7d": params.min_rs_vs_btc_7d,
+                "max_24h_gain_pct": params.max_24h_gain_pct,
+                "max_7d_gain_pct": params.max_7d_gain_pct,
+                "exclude_low_liquidity": params.exclude_low_liquidity,
+                "exclude_chase_profiles": params.exclude_chase_profiles,
+                "quote_currency": params.quote_currency,
+            },
+            "ranked_count": len(data.movers),
             "excluded_stablecoins": excluded_stables,
             "excluded_tokenized_equities": excluded_tokenized_equities,
             "excluded_leveraged_tokens": excluded_leveraged_tokens,
@@ -1424,7 +1504,9 @@ async def compare_assets(
             continue
         cmc_id = asset.get("id") if isinstance(asset.get("id"), int) else None
         quoted_symbols.append((symbol, asset, cmc_id))
-    unique_ids = list(dict.fromkeys(cmc_id for _, _, cmc_id in quoted_symbols if cmc_id is not None))
+    unique_ids = list(
+        dict.fromkeys(cmc_id for _, _, cmc_id in quoted_symbols if cmc_id is not None)
+    )
     close_rows = await asyncio.gather(
         *(_closes(collector, bound, cmc_id, params.quote_currency) for cmc_id in unique_ids)
     )
@@ -1675,10 +1757,15 @@ async def analyze_asset(
         )
         tags = _tags(info or {}, resolved_id)
         performance, performance_unavailable = performance_result
-        if performance_unavailable and not _capability_allows(bound, PERFORMANCE, collector.override):
+        if performance_unavailable and not _capability_allows(
+            bound, PERFORMANCE, collector.override
+        ):
             notes.append("Price performance stats are outside the current CoinMarketCap plan.")
         elif performance is not None:
-            periods = [PricePerformance(**row) for row in performance_rows(performance, params.quote_currency)]
+            periods = [
+                PricePerformance(**row)
+                for row in performance_rows(performance, params.quote_currency)
+            ]
         contracts = contracts_from_info(info or {}, resolved_id)
         contract = contracts[0] if contracts else None
 
@@ -1948,6 +2035,15 @@ async def analyze_momentum(
         )
     btc_ts_dt = _latest_source_timestamp(collector, QUOTES)
     btc_ts_iso = btc_ts_dt.isoformat() if btc_ts_dt is not None else None
+    rows = [
+        row.model_copy(
+            update={
+                "benchmark_btc_change_7d_pct": as_float(btc.get("percent_change_7d")),
+                "benchmark_timestamp": btc_ts_iso,
+            }
+        )
+        for row in rows
+    ]
     data = AnalyzeMomentumData(
         quote_currency=params.quote_currency,
         benchmark_btc_change_7d_pct=as_float(btc.get("percent_change_7d")),
@@ -2038,9 +2134,13 @@ async def detect_market_anomalies(
     )
     rows = await _listings_universe(collector, params.quote_currency, scan_limit, page=page)
     btc = _find_raw(rows, "BTC")
-    btc_change = None
-    if btc is not None:
-        btc_change = as_float(quote_of(btc, params.quote_currency).get("percent_change_24h"))
+    btc_change = (
+        as_float(quote_of(btc, params.quote_currency).get("percent_change_24h"))
+        if btc is not None
+        else None
+    )
+    norm_quote = params.quote_currency.strip().upper() or "USD"
+    usd_per_quote = await _resolve_usd_per_quote(collector, btc, norm_quote)
     eligible_rows: list[dict[str, object]] = []
     excluded_stables = 0
     excluded_tokenized_equities = 0
@@ -2072,6 +2172,12 @@ async def detect_market_anomalies(
         eligible_rows.append(row)
     notes: list[str] = []
     notes.extend(scan_notes)
+    if btc is not None:
+        notes.append(
+            "BTC remains inside the anomaly population because it is the divergence "
+            "benchmark. scan_market_movers excludes that same BTC row from rankings, "
+            "so universe_eligible there is one lower when both tools read this page."
+        )
     if excluded_stables > 0:
         notes.append(
             f"{excluded_stables} verified stablecoin(s) excluded from anomaly distribution "
@@ -2121,7 +2227,11 @@ async def detect_market_anomalies(
         )
     else:
         volume_hits = _outlier_hits(
-            eligible_rows, ratios, "ln_volume_to_mcap", quote_currency=params.quote_currency
+            eligible_rows,
+            ratios,
+            "ln_volume_to_mcap",
+            quote_currency=params.quote_currency,
+            usd_per_quote=usd_per_quote,
         )
     if valid_change_count < MIN_ANOMALY_SAMPLE:
         change_hits: list[AnomalyHit] = []
@@ -2132,7 +2242,11 @@ async def detect_market_anomalies(
         )
     else:
         change_hits = _outlier_hits(
-            eligible_rows, changes, "percent_change_24h", quote_currency=params.quote_currency
+            eligible_rows,
+            changes,
+            "percent_change_24h",
+            quote_currency=params.quote_currency,
+            usd_per_quote=usd_per_quote,
         )
     high_vol_syms: list[str] = []
     low_vol_syms: list[str] = []
@@ -2176,7 +2290,9 @@ async def detect_market_anomalies(
         div_cls = classify_btc_divergence(change, btc_change)
         if div_cls is None:
             continue
-        mq, liq_flag = _classify_row_market_quality(row, params.quote_currency)
+        mq, liq_flag = _classify_row_market_quality(
+            row, params.quote_currency, usd_per_quote=usd_per_quote
+        )
         if liq_flag:
             illiquid_divergences.append(symbol)
         divergences.append(
@@ -2235,6 +2351,12 @@ async def detect_market_anomalies(
             "Low-liquidity BTC divergence warning (thin-book move, not confirmed liquidity): "
             + ", ".join(illiquid_divergences)
         )
+    if usd_per_quote is None:
+        notes.append(
+            f"24h USD volume liquidity floor (${DEFAULT_MIN_TRUSTED_VOLUME_24H_USD:,.0f}) was not "
+            f"applied in {norm_quote} without a USD conversion rate; market_quality checks "
+            f"vol/mcap >= {DEFAULT_MIN_TRUSTED_VOL_TO_MCAP:.4f} only."
+        )
     notes.append(
         "Statistical anomalies (z_score / modified_z_score / BTC divergence) measure distribution "
         "deviation only and are separated from market_quality; thin-book signals do not imply "
@@ -2256,6 +2378,20 @@ async def detect_market_anomalies(
             "universe_policy_version": UNIVERSE_POLICY_VERSION,
             "population_scanned": len(rows),
             "population_eligible": len(eligible_rows),
+            "population_accounted": (
+                len(eligible_rows)
+                + excluded_stables
+                + excluded_tokenized_equities
+                + excluded_leveraged_tokens
+                + corrupt_excluded
+            ),
+            "benchmark_retained_in_population": 1 if btc is not None else 0,
+            "eligibility_definition": (
+                "scanned minus verified stablecoins, tokenized equities, leveraged tokens, "
+                "and corrupt quotes. BTC stays in this population as the divergence benchmark, "
+                "so population_eligible is one higher than scan_market_movers.universe_eligible "
+                "when BTC is in the same listings page."
+            ),
             "sample_size_ln_volume_to_mcap": valid_ratio_count,
             "sample_size_percent_change_24h": valid_change_count,
             "z_score_threshold": OUTLIER_Z,
@@ -2320,7 +2456,8 @@ async def analyze_market_regime(
     alt_changes = [
         as_float(quote_of(row, quote_currency).get("percent_change_24h"))
         for row in rows
-        if row.get("symbol") != "BTC"
+        if str(row.get("symbol") or "").upper() != "BTC"
+        and classify_stablecoin(_raw_tags(row)) != "verified_stablecoin"
     ]
     alt_known = [value for value in alt_changes if value is not None]
     outperforming = None
@@ -2332,6 +2469,7 @@ async def analyze_market_regime(
         if record.meta is not None and record.endpoint in {GLOBAL, FEAR, LISTINGS}
     )
     skew_hours = _historical_skew_hours(collector, live_endpoint=GLOBAL)
+    hist_skewed = skew_hours is not None and skew_hours > DEFAULT_MAX_HISTORICAL_SKEW_HOURS
     non_stable_majors_7d = [
         val
         for row in rows
@@ -2346,7 +2484,7 @@ async def analyze_market_regime(
         fear_greed_value=fg_value,
         btc_outperforming_median_alt=outperforming,
         breadth_sample_size=len(known_changes),
-        stale_inputs=live_stale,
+        stale_inputs=live_stale or hist_skewed,
         fear_greed_avg_7d=fear_trends.get("fear_greed_avg_7d"),
         fear_greed_avg_30d=fear_trends.get("fear_greed_avg_30d"),
         fear_greed_change_7d=fear_trends.get("fear_greed_change_7d"),
@@ -2358,7 +2496,11 @@ async def analyze_market_regime(
     data = MarketRegimeData(
         regime=assessment.regime,  # type: ignore[arg-type]
         total_mcap_change_24h_pct=metrics.get("total_market_cap_change_24h_pct"),
+        total_market_cap_change_24h_pct=metrics.get("total_market_cap_change_24h_pct"),
         btc_dominance_change_24h=metrics.get("btc_dominance_change_24h"),
+        btc_dominance_change_24h_pp=metrics.get("btc_dominance_change_24h"),
+        btc_dominance_change_7d_pp=global_trends.get("btc_dominance_change_7d"),
+        btc_dominance_change_30d_pp=global_trends.get("btc_dominance_change_30d"),
         top50_breadth_positive_pct=breadth,
         fear_greed_value=fg_value,
         btc_outperforming_median_alt=outperforming,
@@ -2379,13 +2521,15 @@ async def analyze_market_regime(
     )
     notes: list[str] = list(trend_notes)
     regime_warnings: list[str] = []
-    hist_skewed = (
-        skew_hours is not None and skew_hours > DEFAULT_MAX_HISTORICAL_SKEW_HOURS
-    )
     if hist_skewed and skew_hours is not None:
         regime_warnings.append(
             f"HISTORICAL_MACRO_CACHE_SKEW: 7d/30d historical macro series lags live quotes by "
             f"{skew_hours:.1f}h (>{DEFAULT_MAX_HISTORICAL_SKEW_HOURS:.1f}h)."
+        )
+        notes.append(
+            "Skewed 7d/30d macro series are reported for context and are excluded from "
+            "signal_conflict. Live 7d returns on sampled majors can still conflict with "
+            "the live 24h structure."
         )
     if assessment.signal_conflict:
         notes.append(
@@ -2419,7 +2563,7 @@ async def analyze_market_regime(
             "signal_conflict",
             "historical_trends_7d_30d",
         ],
-        "latest; 7d-30d daily historical context (6h TTL cached)",
+        _historical_context_window(),
         [],
         collector,
         bound,
@@ -2428,11 +2572,12 @@ async def analyze_market_regime(
         methodology_parameters={
             "quote_currency": quote_currency,
             "breadth_sample_size": len(known_changes),
-            "stale_inputs": live_stale,
+            "stale_inputs": live_stale or hist_skewed,
             "historical_context_ttl_seconds": HISTORICAL_TREND_TTL_SECONDS,
             "historical_context_skew_hours": skew_hours,
             "stabilizing_7d_majors_count": stabilizing_7d_majors,
             "majors_sample_count": len(non_stable_majors_7d),
+            "median_alt_24h_excludes_verified_stablecoins": True,
             "thresholds": REGIME_THRESHOLDS,
         },
         request_parameters={"quote_currency": quote_currency},
@@ -2474,195 +2619,7 @@ async def analyze_market_regime(
             ),
         },
         warnings=regime_warnings,
-    )
-
-
-async def get_altcoin_season_index(
-    override_cmc_key: str | None = None,
-    deps: ServiceDeps | None = None,
-    quote_currency: str = "USD",
-) -> EvidenceEnvelope[AltcoinSeasonData]:
-    """Top-alt 90-day outperformance versus Bitcoin, from one listings snapshot."""
-    bound = _bound(deps)
-    collector = Collector(bound.gateway, override_cmc_key, bound.capabilities)
-    rows = await _listings_universe(collector, quote_currency, TARGET_ALT_SAMPLE * 4)
-    btc_7d: float | None = None
-    btc_30d: float | None = None
-    btc_90d: float | None = None
-    quotes: list[AltcoinQuote] = []
-    exclusions = {
-        "verified_stablecoin": 0,
-        "wrapped_asset": 0,
-        "tokenized_equity_rwa": 0,
-        "leveraged_token": 0,
-        "missing_market_cap": 0,
-    }
-    for row in rows:
-        symbol = str(row.get("symbol") or "").strip().upper()
-        if not symbol:
-            continue
-        raw_id = row.get("id")
-        cmc_id = raw_id if isinstance(raw_id, int) else None
-        quote = quote_of(row, quote_currency)
-        parsed = AltcoinQuote(
-            cmc_id=cmc_id,
-            symbol=symbol,
-            name=_text(row, "name") or symbol,
-            market_cap=as_float(quote.get("market_cap")),
-            return_7d=as_float(quote.get("percent_change_7d")),
-            return_30d=as_float(quote.get("percent_change_30d")),
-            return_90d=as_float(quote.get("percent_change_90d")),
-        )
-        if cmc_id == 1 or symbol == "BTC":
-            btc_7d = parsed.return_7d
-            btc_30d = parsed.return_30d
-            btc_90d = parsed.return_90d
-            continue
-        universe = classify_asset_universe(
-            _raw_tags(row),
-            symbol=symbol,
-            name=parsed.name,
-        )
-        if universe in EXCLUDED_UNIVERSE_CLASSES:
-            exclusions[universe] += 1
-            continue
-        if parsed.market_cap is None or parsed.market_cap <= 0.0:
-            exclusions["missing_market_cap"] += 1
-            continue
-        quotes.append(parsed)
-    computed = compute_altcoin_season(
-        quotes,
-        btc_return_7d=btc_7d,
-        btc_return_30d=btc_30d,
-        btc_return_90d=btc_90d,
-    )
-    notes = [
-        "Altcoin season index is the share of the 50 largest eligible alts "
-        f"whose CoinMarketCap percent_change_90d is strictly above Bitcoin. "
-        "Eligible alts exclude verified stablecoins, wrapped assets, tokenized equities, "
-        "and leveraged tokens. "
-        f"Altcoin season is index >= {ALTCOIN_SEASON_MIN_INDEX:.0f}. "
-        f"Bitcoin season is index <= {BITCOIN_SEASON_MAX_INDEX:.0f}. "
-        "This is the published counting rule applied to this snapshot. "
-        "It is not a vendor's named index and it is not a forecast.",
-        "percent_change_90d is CoinMarketCap's simple percent change, already in percent. "
-        "It is not rebuilt from daily closes and it is not annualized.",
-        f"The season label needs at least {MIN_ALT_SAMPLE} alts with a 90-day print "
-        f"inside the top {TARGET_ALT_SAMPLE * 4} listings. "
-        f"This snapshot scored {computed.sample_size} of {TARGET_ALT_SAMPLE}.",
-    ]
-    if btc_90d is None:
-        notes.append("Bitcoin has no finite percent_change_90d in this listings snapshot.")
-    if computed.missing_90d_skipped:
-        notes.append(
-            f"{computed.missing_90d_skipped} otherwise eligible alts were skipped because "
-            "percent_change_90d was missing. They do not enter the top-50 cohort."
-        )
-    if computed.sample_size < TARGET_ALT_SAMPLE:
-        notes.append(
-            "The cohort is shorter than 50 because the scanned listings did not contain "
-            "50 eligible alts with a 90-day return."
-        )
-    if not computed.sample_sufficient:
-        notes.append(
-            "Season label is withheld because the 90-day cohort is below "
-            f"{MIN_ALT_SAMPLE} alts or Bitcoin's 90-day return is missing."
-        )
-    data = AltcoinSeasonData(
-        quote_currency=quote_currency,
-        index=computed.index,
-        season=computed.season,
-        sample_size=computed.sample_size,
-        target_sample_size=computed.target_sample_size,
-        minimum_sample_size=MIN_ALT_SAMPLE,
-        outperforming_count=computed.outperforming_count,
-        btc_return_90d_pct=computed.btc_return_90d_pct,
-        median_alt_return_90d_pct=computed.median_alt_return_90d_pct,
-        altcoin_season_min_index=ALTCOIN_SEASON_MIN_INDEX,
-        bitcoin_season_max_index=BITCOIN_SEASON_MAX_INDEX,
-        horizons=[
-            {
-                "horizon": item.horizon,
-                "sample_size": item.sample_size,
-                "outperforming_count": item.outperforming_count,
-                "index": item.index,
-                "benchmark_return_pct": item.benchmark_return_pct,
-            }
-            for item in computed.horizons
-        ],
-        leaders=[
-            {
-                "cmc_id": item.cmc_id,
-                "symbol": item.symbol,
-                "name": item.name,
-                "market_cap": item.market_cap,
-                "return_90d_pct": item.return_90d_pct,
-                "excess_vs_btc_90d_pct": item.excess_vs_btc_90d_pct,
-            }
-            for item in computed.leaders
-        ],
-        laggards=[
-            {
-                "cmc_id": item.cmc_id,
-                "symbol": item.symbol,
-                "name": item.name,
-                "market_cap": item.market_cap,
-                "return_90d_pct": item.return_90d_pct,
-                "excess_vs_btc_90d_pct": item.excess_vs_btc_90d_pct,
-            }
-            for item in computed.laggards
-        ],
-        exclusions=AltcoinSeasonExclusions(
-            verified_stablecoin=exclusions["verified_stablecoin"],
-            wrapped_asset=exclusions["wrapped_asset"],
-            tokenized_equity_rwa=exclusions["tokenized_equity_rwa"],
-            leveraged_token=exclusions["leveraged_token"],
-            missing_market_cap=exclusions["missing_market_cap"],
-            missing_90d_return=computed.missing_90d_skipped,
-        ),
-    )
-    if btc_90d is None or computed.sample_size < MIN_ALT_SAMPLE:
-        status = EvidenceStatus.INSUFFICIENT_DATA
-    elif computed.sample_size < TARGET_ALT_SAMPLE:
-        status = EvidenceStatus.PARTIAL
-    else:
-        status = EvidenceStatus.OK
-    season_text = computed.season or "UNLABELED"
-    index_text = "n/a" if computed.index is None else f"{computed.index:.1f}"
-    return await _envelope(
-        "get_altcoin_season_index",
-        status,
-        (
-            f"Altcoin season index {index_text} ({season_text}) from "
-            f"{computed.outperforming_count}/{computed.sample_size} alts over 90 days."
-        ),
-        data,
-        ["altcoin_season_index", "horizon_breadth", "excess_vs_btc_90d"],
-        "90-day simple percent change from listings/latest; 7d and 30d are the same cohort",
-        [],
-        collector,
-        bound,
-        notes,
-        methodology_version=ALTSEASON_METHODOLOGY_VERSION,
-        methodology_parameters={
-            "target_sample_size": TARGET_ALT_SAMPLE,
-            "minimum_sample_size": MIN_ALT_SAMPLE,
-            "altcoin_season_min_index": ALTCOIN_SEASON_MIN_INDEX,
-            "bitcoin_season_max_index": BITCOIN_SEASON_MAX_INDEX,
-            "comparison": "strictly_greater_than_btc_percent_change_90d",
-            "return_field": "quote.percent_change_90d",
-            "return_unit": "percent",
-            "excluded_universe_classes": sorted(EXCLUDED_UNIVERSE_CLASSES),
-            "listings_scan_limit": TARGET_ALT_SAMPLE * 4,
-        },
-        request_parameters={"quote_currency": quote_currency},
-        field_provenance={
-            "listings_90d": _endpoint_provenance(
-                collector,
-                LISTINGS,
-                available=btc_90d is not None and computed.sample_size > 0,
-            ),
-        },
+        freshness_override=Freshness.STALE if hist_skewed else None,
     )
 
 
@@ -2696,6 +2653,8 @@ async def analyze_sector_rotation(
         await asyncio.gather(*category_tasks, return_exceptions=True)
         raise
     market_volume = _sum_volume(rows, request.quote_currency)
+    norm_quote = request.quote_currency.strip().upper() or "USD"
+    usd_per_quote = await _resolve_usd_per_quote(collector, _find_raw(rows, "BTC"), norm_quote)
     benchmark_constituents = [
         _constituent(row, request.quote_currency)
         for row in rows
@@ -2725,6 +2684,7 @@ async def analyze_sector_rotation(
             constituents,
             market_volume_24h=market_volume,
             min_constituents=MIN_SECTOR_CONSTITUENTS,
+            usd_per_quote=usd_per_quote,
         )
         if not stats.sample_sufficient:
             under_sampled.append(f"{sector.slug} (n={stats.constituent_count})")
@@ -2753,6 +2713,14 @@ async def analyze_sector_rotation(
             excess_7d=excess_7d,
             sample_sufficient=stats.sample_sufficient,
         )
+        rotation_rule = rotation_decision_rule(
+            stats.median_change_24h_pct,
+            stats.median_change_7d_pct,
+            stats.breadth_positive_24h_pct,
+            excess_24h=excess_24h,
+            excess_7d=excess_7d,
+            sample_sufficient=stats.sample_sufficient,
+        )
         snapshots.append(
             SectorSnapshot(
                 sector_slug=sector.slug,  # type: ignore[arg-type]
@@ -2768,6 +2736,7 @@ async def analyze_sector_rotation(
                 total_volume_24h=stats.total_volume_24h,
                 sector_volume_share_pct=stats.sector_volume_share_pct,
                 rotation_signal=rotation_signal,  # type: ignore[arg-type]
+                rotation_rule=rotation_rule,
                 taxonomy_source=taxonomy_source,  # type: ignore[arg-type]
                 sample_sufficient=stats.sample_sufficient,
             )
@@ -2881,11 +2850,28 @@ async def analyze_sector_rotation(
             "category endpoints; inspect evidence.freshness and source_timestamps."
         )
     if market_volume is not None:
+        formatted_market_volume = (
+            f"${market_volume:,.0f}"
+            if norm_quote == "USD"
+            else f"{market_volume:,.2f} {norm_quote}"
+        )
         notes.append(
-            f"sector_volume_share_pct uses Top-200 listings aggregate 24h volume "
-            f"(${market_volume:,.0f}, including stablecoins) as a cross-sector denominator, which "
-            "can differ from global ex-stablecoin spot volume; overlapping multi-tag sectors "
-            "are not mutually exclusive."
+            "sector_volume_share_pct uses Top-200 listings aggregate 24h volume "
+            f"({formatted_market_volume}, including stablecoins) as a cross-sector denominator, "
+            "which can differ from get_market_overview.total_volume_24h because CoinMarketCap "
+            "global metrics and listing quotes are different aggregates; overlapping multi-tag "
+            "sectors are not mutually exclusive."
+        )
+    capped_sectors = [
+        snap.sector_slug
+        for snap in snapshots
+        if snap.constituent_count >= 100 and snap.taxonomy_source == "cmc_category"
+    ]
+    if capped_sectors:
+        notes.append(
+            "constituent_count is capped at 100 by the CoinMarketCap category page. "
+            "A count of 100 means the sector may be truncated, and the sample order is "
+            "the order returned by that page. Capped sectors: " + ", ".join(capped_sectors) + "."
         )
     data = SectorRotationData(
         quote_currency=request.quote_currency,
@@ -2963,19 +2949,26 @@ async def get_historical_performance(
     ids, notes = await _resolve(bound, collector, [params.symbol, "BTC"])
     asset_id = ids.get(params.symbol)
     btc_id = ids.get("BTC")
+    norm_quote = params.quote_currency.strip().upper() or "USD"
+    usd_params = (
+        params
+        if norm_quote == "USD"
+        else params.model_copy(update={"quote_currency": "USD"})
+    )
     if asset_id is not None and asset_id == btc_id:
-        asset_points = await _history(collector, bound, asset_id, params)
+        asset_points = await _history(collector, bound, asset_id, usd_params)
         btc_points = asset_points
     else:
         asset_points, btc_points = await asyncio.gather(
-            _history(collector, bound, asset_id, params),
-            _history(collector, bound, btc_id, params),
+            _history(collector, bound, asset_id, usd_params),
+            _history(collector, bound, btc_id, usd_params),
         )
     asset = utc_daily_close(asset_points)
     benchmark = utc_daily_close(btc_points)
 
     used_warehouse = False
     warehouse_source = DAILY_CLOSE_SOURCE
+    warehouse_is_stored_ohlcv = False
     as_of_now = bound.now()
     as_of_utc_date = (
         as_of_now.astimezone(UTC).date() if as_of_now.tzinfo else as_of_now.date()
@@ -3003,6 +2996,8 @@ async def get_historical_performance(
             )
         if len(valid_asset_rows) >= MIN_WAREHOUSE_DAYS:
             used_warehouse = True
+            warehouse_sources = {row.source for row in valid_asset_rows}
+            warehouse_is_stored_ohlcv = warehouse_sources == {OHLCV_DAILY_CLOSE_SOURCE}
             warehouse_source = valid_asset_rows[-1].source or DAILY_CLOSE_SOURCE
             asset_points = [
                 (
@@ -3044,14 +3039,23 @@ async def get_historical_performance(
                     ),
                 )
             )
-            notes.append(
-                f"Historical performance computed from daily_asset_closes warehouse "
-                f"({len(valid_asset_rows)} observed daily listings-snapshot reference closes, "
-                f"source={warehouse_source}); this is an observed snapshot/reference series, "
-                "not official CoinMarketCap OHLCV historical closes and not survivorship-adjusted "
-                "(duplicate or non-positive UTC closes deduplicated/excluded). "
-                "Volatility annualized with sqrt(365)."
-            )
+            if warehouse_is_stored_ohlcv:
+                notes.append(
+                    f"Historical performance computed from {len(valid_asset_rows)} daily closes "
+                    "previously returned by CoinMarketCap /v5/cryptocurrency/ohlcv/historical "
+                    f"and retained in daily_asset_closes (source={OHLCV_DAILY_CLOSE_SOURCE}). "
+                    "This is stored official OHLCV, not a listings snapshot. "
+                    "Volatility annualized with sqrt(365)."
+                )
+            else:
+                notes.append(
+                    f"Historical performance computed from daily_asset_closes warehouse "
+                    f"({len(valid_asset_rows)} observed daily listings-snapshot reference closes, "
+                    f"source={warehouse_source}); this is an observed snapshot/reference series, "
+                    "not official CoinMarketCap OHLCV historical closes and not "
+                    "survivorship-adjusted (duplicate or non-positive UTC closes "
+                    "deduplicated/excluded). Volatility annualized with sqrt(365)."
+                )
             if benchmark.empty and btc_id is not None:
                 btc_rows = await bound.daily_closes.list_asset_closes(
                     btc_id,
@@ -3091,6 +3095,52 @@ async def get_historical_performance(
                 f"day(s) for {params.symbol} (minimum {MIN_WAREHOUSE_DAYS} required); "
                 "warehouse historical metrics withheld."
             )
+        else:
+            notes.append(
+                f"daily_asset_closes warehouse has no usable closes for {params.symbol} "
+                f"(minimum {MIN_WAREHOUSE_DAYS} required). Fallback mode does not imply "
+                "a historical series is available."
+            )
+    elif asset.empty and bound.daily_closes is None and asset_id is not None:
+        notes.append(
+            "daily_asset_closes warehouse is not configured, so the declared fallback "
+            "cannot return a historical series."
+        )
+
+    overlap = asset.index.intersection(benchmark.index) if not asset.empty else asset.index
+    reported_quote = params.quote_currency
+    if norm_quote == "BTC":
+        if not asset.empty and not benchmark.empty:
+            paired_btc_check = benchmark.reindex(overlap)
+            valid_btc = paired_btc_check > 0
+            if int(valid_btc.sum()) >= 2:
+                overlap = valid_btc[valid_btc].index
+                asset = asset.reindex(overlap) / benchmark.reindex(overlap)
+                reported_quote = "BTC"
+                notes.append(
+                    "BTC-denominated historical returns, annualized volatility, and max drawdown "
+                    "were derived on aligned UTC days using (asset_usd_close / btc_usd_close). "
+                    "Beta and correlation compare asset/BTC returns against BTC/USD."
+                )
+            else:
+                reported_quote = "USD"
+                notes.append(
+                    "BTC historical close series had fewer than 2 overlapping positive UTC days "
+                    "to cross-rate into BTC; metrics remain reported in USD."
+                )
+        elif not asset.empty:
+            reported_quote = "USD"
+            notes.append(
+                "BTC historical close series was unavailable to cross-rate into BTC; "
+                "metrics remain reported in USD."
+            )
+    elif norm_quote not in {"USD", "USDT", "USDC"} and not asset.empty:
+        reported_quote = "USD"
+        notes.append(
+            f"CoinMarketCap OHLCV and daily_asset_closes store USD closes only (no daily "
+            f"{norm_quote}/USD FX close series is available); performance statistics remain "
+            "reported in USD."
+        )
 
     asset_log_returns = log_returns(asset)
     consecutive_return_obs = int(len(asset_log_returns))
@@ -3101,14 +3151,13 @@ async def get_historical_performance(
                 f"{skipped_gap_transitions} non-consecutive calendar transition(s) (missing "
                 "intermediate UTC days) were excluded from daily return/volatility estimation."
             )
-    overlap = asset.index.intersection(benchmark.index) if not asset.empty else asset.index
     paired_asset = asset.reindex(overlap)
     paired_btc = benchmark.reindex(overlap)
     return_series = paired_asset if len(paired_asset) >= 2 else asset
     data = HistoricalPerformanceData(
         symbol=params.symbol,
         cmc_id=asset_id,
-        quote_currency=params.quote_currency,
+        quote_currency=reported_quote,
         overlap_days=int(len(overlap)),
         simple_return=_window_return(return_series, logarithmic=False),
         log_return=_window_return(return_series, logarithmic=True),
@@ -3139,12 +3188,18 @@ async def get_historical_performance(
         status = EvidenceStatus.PARTIAL
     else:
         status = EvidenceStatus.OK
-    window = (
-        f"{len(asset)} observed daily reference closes (daily_asset_closes warehouse; "
-        f"source={warehouse_source}; not official CMC OHLCV)"
-        if used_warehouse
-        else f"{params.count} daily closes"
-    )
+    if used_warehouse and warehouse_is_stored_ohlcv:
+        window = (
+            f"{len(asset)} stored CoinMarketCap OHLCV daily closes "
+            f"(daily_asset_closes; source={OHLCV_DAILY_CLOSE_SOURCE})"
+        )
+    elif used_warehouse:
+        window = (
+            f"{len(asset)} observed daily reference closes (daily_asset_closes warehouse; "
+            f"source={warehouse_source}; not official CMC OHLCV)"
+        )
+    else:
+        window = f"{params.count} daily closes"
     metrics = [
         "simple_return",
         "log_return",
@@ -3154,7 +3209,11 @@ async def get_historical_performance(
         "correlation",
     ]
     if used_warehouse:
-        metrics.append("daily_asset_closes_observed_reference")
+        metrics.append(
+            OHLCV_DAILY_CLOSE_SOURCE
+            if warehouse_is_stored_ohlcv
+            else "daily_asset_closes_observed_reference"
+        )
     return await _envelope(
         "get_historical_performance",
         status,
@@ -3209,6 +3268,19 @@ async def get_historical_performance(
                 ),
             ),
         },
+        agent_actions=(
+            [
+                AgentAction(
+                    reason=(
+                        "OHLCV history is unavailable and warehouse fallback did not "
+                        "return a series. Use live multi-horizon momentum instead."
+                    ),
+                    suggested_tool="analyze_momentum",
+                )
+            ]
+            if asset.empty and not used_warehouse
+            else None
+        ),
     )
 
 
@@ -3280,15 +3352,51 @@ async def analyze_derivatives(
             notes.append(err)
         return payload
 
-    derivative_payload, liquidations_payload, venues_payload = await asyncio.gather(
+    norm_quote = params.quote_currency.strip().upper() or "USD"
+
+    async def _resolve_derivatives_usd_per_quote() -> float | None:
+        if norm_quote in {"USD", "USDT", "USDC"}:
+            return 1.0
+        if norm_quote == "BTC":
+            btc_usd_payload, _ = await collector.get_optional(
+                QUOTES,
+                {"id": "1", "convert": "USD"},
+                ttl_seconds=300,
+                context_label="BTC/USD conversion rate",
+            )
+            if isinstance(btc_usd_payload, dict):
+                rows = keyed_assets(btc_usd_payload)
+                if rows:
+                    price = as_float(quote_of(rows[0], "USD").get("price"))
+                    return price if price is not None and price > 0.0 else None
+            return None
+        btc_quote_payload, _ = await collector.get_optional(
+            QUOTES,
+            {"id": "1", "convert": norm_quote},
+            ttl_seconds=300,
+            context_label=f"BTC/{norm_quote} conversion rate",
+        )
+        btc_row: dict[str, object] | None = None
+        if isinstance(btc_quote_payload, dict):
+            rows = keyed_assets(btc_quote_payload)
+            if rows:
+                btc_row = rows[0]
+        return await _resolve_usd_per_quote(collector, btc_row, norm_quote)
+
+    derivative_payload, liquidations_payload, venues_payload, usd_per_quote = await asyncio.gather(
         _get_asset_derivatives(),
         _get_market_liquidations(),
         _get_derivatives_venues(),
+        _resolve_derivatives_usd_per_quote(),
     )
 
     market_wide_liquidations: MarketWideLiquidationsContext | None = None
     if liquidations_payload is not None:
-        parsed_liq = parse_market_wide_liquidations(liquidations_payload, params.quote_currency)
+        parsed_liq = parse_market_wide_liquidations(
+            liquidations_payload,
+            params.quote_currency,
+            usd_per_quote=usd_per_quote,
+        )
         notes.extend(parsed_liq.limitations)
         if parsed_liq.has_data:
             market_wide_liquidations = MarketWideLiquidationsContext(
@@ -3303,7 +3411,11 @@ async def analyze_derivatives(
 
     derivatives_venues: DerivativesVenuesContext | None = None
     if venues_payload is not None:
-        parsed_venues = parse_derivatives_exchanges(venues_payload, params.quote_currency)
+        parsed_venues = parse_derivatives_exchanges(
+            venues_payload,
+            params.quote_currency,
+            usd_per_quote=usd_per_quote,
+        )
         notes.extend(parsed_venues.limitations)
         if parsed_venues.sampled_exchanges > 0:
             derivatives_venues = DerivativesVenuesContext(
@@ -3357,6 +3469,7 @@ async def analyze_derivatives(
         params.quote_currency,
         expected_symbol=params.symbol,
         expected_cmc_id=cmc_id,
+        usd_per_quote=usd_per_quote,
     )
     notes.extend(parsed.limitations)
     pair_models = [DerivativePairObservation(**obs) for obs in parsed.market_pairs]
@@ -3416,7 +3529,7 @@ async def analyze_derivatives(
     data = DerivativesAnalysisData(
         symbol=params.symbol,
         cmc_id=cmc_id,
-        quote_currency=params.quote_currency,
+        quote_currency=parsed.quote_currency,
         mode="derivatives",
         funding_rate=parsed.funding_rate,
         open_interest=parsed.open_interest,
@@ -3542,8 +3655,12 @@ async def analyze_derivatives(
                 reason_code="NO_CLEAN_OI_PAIRS",
             ),
             "funding_rate_aggregate": FieldProvenance(
-                availability="NOT_APPLICABLE",
-                reason_code="UNIFORM_FUNDING_INTERVAL_UNAVAILABLE",
+                availability="AVAILABLE" if data.funding_rate is not None else "NOT_APPLICABLE",
+                reason_code=(
+                    "OI_WEIGHTED_REPORTED_INTERVAL_NOT_NORMALIZED"
+                    if data.funding_rate is not None
+                    else "NO_INCLUDED_FUNDING_OBSERVATIONS"
+                ),
                 source="coinmarketcap",
                 endpoint=DERIVATIVES,
             ),
@@ -3663,7 +3780,15 @@ async def _closes(
     if cmc_id is None or _plan_blocked(collector, deps, OHLCV):
         return []
     payload = await collector.get(OHLCV, _ohlcv_query(cmc_id, 30, "1d", currency))
-    return ohlcv_points(payload or {}, currency)
+    points = ohlcv_points(payload or {}, currency)
+    if points and deps.daily_closes is not None:
+        await retain_ohlcv_daily_closes(
+            deps.daily_closes,
+            cmc_id,
+            points,
+            retrieved_at=deps.now(),
+        )
+    return points
 
 
 async def _history(
@@ -3678,7 +3803,15 @@ async def _history(
         OHLCV,
         _ohlcv_query(cmc_id, params.count, params.interval, params.quote_currency),
     )
-    return ohlcv_points(payload or {}, params.quote_currency)
+    points = ohlcv_points(payload or {}, params.quote_currency)
+    if points and deps.daily_closes is not None:
+        await retain_ohlcv_daily_closes(
+            deps.daily_closes,
+            cmc_id,
+            points,
+            retrieved_at=deps.now(),
+        )
+    return points
 
 
 def _ohlcv_query(cmc_id: int, count: int, interval: str, currency: str) -> dict[str, object]:
@@ -3770,7 +3903,7 @@ def _sector_tag_fallback(
     keys: list[str] = []
     seen: set[str] = set()
     for row in rows:
-        tags = {str(tag).lower() for tag in row.get("tags") or []}
+        tags = {label.lower() for label in tag_labels(row.get("tags"))}
         if tags & wanted:
             key = _member_key(row)
             if key in seen:
@@ -3799,7 +3932,14 @@ def _plan_blocked(collector: Collector, deps: ServiceDeps, endpoint: str) -> boo
     if _capability_allows(deps, endpoint, collector.override):
         return False
     message = _capability_block_reason(deps, endpoint, collector.override)
-    collector.records.append(CallRecord(endpoint, error=message, error_category="tier_restricted"))
+    collector.records.append(
+        CallRecord(
+            endpoint,
+            error=message,
+            error_category="tier_restricted",
+            network_dispatched=False,
+        )
+    )
     return True
 
 
@@ -3943,9 +4083,45 @@ def _momentum_row(
     )
 
 
+async def _resolve_usd_per_quote(
+    collector: Collector,
+    btc_row: dict[str, object] | None,
+    quote_currency: str,
+) -> float | None:
+    """Resolve USD value of one unit of ``quote_currency`` without failing the main workflow."""
+    norm_quote = quote_currency.strip().upper() or "USD"
+    if norm_quote in {"USD", "USDT", "USDC"}:
+        return 1.0
+    if btc_row is None:
+        return None
+    btc_price_in_quote = as_float(quote_of(btc_row, norm_quote).get("price"))
+    btc_usd_price = as_float(quote_of(btc_row, "USD").get("price"))
+    if btc_usd_price is None and btc_price_in_quote and btc_price_in_quote > 0.0:
+        btc_usd_payload, _rate_note = await collector.get_optional(
+            QUOTES,
+            {"id": "1", "convert": "USD"},
+            ttl_seconds=300,
+            context_label="BTC/USD rate",
+        )
+        if isinstance(btc_usd_payload, dict):
+            btc_usd_rows = keyed_assets(btc_usd_payload)
+            if btc_usd_rows:
+                btc_usd_price = as_float(quote_of(btc_usd_rows[0], "USD").get("price"))
+    if (
+        btc_usd_price is not None
+        and btc_usd_price > 0.0
+        and btc_price_in_quote is not None
+        and btc_price_in_quote > 0.0
+    ):
+        return btc_usd_price / btc_price_in_quote
+    return None
+
+
 def _classify_row_market_quality(
     row: dict[str, object],
     quote_currency: str,
+    *,
+    usd_per_quote: float | None = None,
 ) -> tuple[MarketQualityClass, bool]:
     quote = quote_of(row, quote_currency)
     vol = as_float(quote.get("volume_24h"))
@@ -3953,7 +4129,18 @@ def _classify_row_market_quality(
     v_mcap = volume_to_mcap(vol, mcap)
     if vol is None:
         return "UNKNOWN_LIQUIDITY", True
-    if vol < DEFAULT_MIN_TRUSTED_VOLUME_24H_USD or (
+    norm_quote = quote_currency.strip().upper() or "USD"
+    usd_quote = quote_of(row, "USD") if norm_quote not in {"USD", "USDT", "USDC"} else quote
+    usd_vol = as_float(usd_quote.get("volume_24h"))
+    if usd_vol is not None:
+        vol_floor_hit = usd_vol < DEFAULT_MIN_TRUSTED_VOLUME_24H_USD
+    elif norm_quote in {"USD", "USDT", "USDC"}:
+        vol_floor_hit = vol < DEFAULT_MIN_TRUSTED_VOLUME_24H_USD
+    elif usd_per_quote is not None and usd_per_quote > 0.0:
+        vol_floor_hit = (vol * usd_per_quote) < DEFAULT_MIN_TRUSTED_VOLUME_24H_USD
+    else:
+        vol_floor_hit = False
+    if vol_floor_hit or (
         v_mcap is not None and v_mcap < DEFAULT_MIN_TRUSTED_VOL_TO_MCAP
     ):
         return "LOW_LIQUIDITY_THIN_BOOK", True
@@ -3986,6 +4173,7 @@ def _outlier_hits(
     metric: str,
     *,
     quote_currency: str = "USD",
+    usd_per_quote: float | None = None,
 ) -> list[AnomalyHit]:
     z_scores = standard_zscores(values)
     robust = modified_zscores(values)
@@ -4001,7 +4189,9 @@ def _outlier_hits(
             if metric == "ln_volume_to_mcap"
             else None
         )
-        mq, liq_flag = _classify_row_market_quality(row, quote_currency)
+        mq, liq_flag = _classify_row_market_quality(
+            row, quote_currency, usd_per_quote=usd_per_quote
+        )
         hits.append(
             AnomalyHit(
                 symbol=str(row.get("symbol") or ""),
@@ -4113,7 +4303,7 @@ def _raw_tags(row: dict[str, object]) -> list[str] | None:
     tags = row.get("tags")
     if not isinstance(tags, list):
         return None
-    return [str(tag) for tag in tags]
+    return tag_labels(tags)
 
 
 def _tags(payload: dict[str, object], cmc_id: int | None) -> list[str]:
@@ -4122,7 +4312,7 @@ def _tags(payload: dict[str, object], cmc_id: int | None) -> list[str]:
             continue
         tags = asset.get("tags")
         if isinstance(tags, list):
-            return [str(tag) for tag in tags]
+            return tag_labels(tags)
     return []
 
 
@@ -4156,7 +4346,6 @@ _PERSISTED_HIDDEN_GEM_TOOLS = frozenset(
 _CAPABILITY_TOOLS = (
     "get_market_overview",
     "analyze_market_regime",
-    "get_altcoin_season_index",
     "scan_market_movers",
     "detect_market_anomalies",
     "compare_assets",
@@ -4247,7 +4436,9 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                     execution_kind="live_cmc_analytics",
                     reason=(
                         "Historical OHLCV is unavailable on the active CoinMarketCap plan "
-                        "without caller BYOK."
+                        "without caller BYOK. The tool tries daily_asset_closes and returns "
+                        "TIER_RESTRICTED with null metrics when that warehouse has fewer than "
+                        f"{MIN_WAREHOUSE_DAYS} closes. Fallback does not guarantee a series."
                     ),
                 )
             )
@@ -4297,7 +4488,7 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                 asset_cmc_ids=[],
                 endpoints_called=[],
                 data_mode=data_mode,
-                freshness="AGING",
+                freshness="FRESH",
                 credit_cost=0,
                 engine_version=get_settings().engine_version,
                 methodology={
@@ -4308,6 +4499,8 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
                     "parameters": {
                         "snapshot_scope": "system_capability_only",
                         "is_market_data": False,
+                        "utilization_pct_scale": "percent_0_to_100",
+                        "annualization_applied": False,
                     },
                 },
                 limitations=limitations,
@@ -4330,14 +4523,16 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
             parameters={
                 "snapshot_scope": "system_capability_only",
                 "is_market_data": False,
+                "utilization_pct_scale": "percent_0_to_100",
+                "annualization_applied": False,
             },
         ),
         evidence=EvidenceMeta(
             evidence_id=evidence_id,
             data_mode=data_mode,  # type: ignore[arg-type]
-            freshness="AGING",
+            freshness="FRESH",
             retrieved_at_utc=bound.now(),
-            source_timestamps={},
+            source_timestamps={"budget_snapshot": bound.now()},
             cmc_endpoints_called=[],
             cmc_credit_cost=0,
             cache_hit=True,
@@ -4438,16 +4633,23 @@ async def _envelope(
     request_parameters: dict[str, object] | None = None,
     field_provenance: dict[str, FieldProvenance] | None = None,
     warnings: list[str] | None = None,
+    freshness_override: Freshness | None = None,
+    agent_actions: list[AgentAction] | None = None,
 ) -> EvidenceEnvelope:
     summary_calls = summarize_calls(collector.records, deps.now())
     limitations = dedupe_limitations([*summary_calls.limitations, *(notes or [])])
     clean_warnings = dedupe_limitations(warnings or [])
     evidence_id = new_evidence_id()
+    freshness_value = (
+        freshness_override if freshness_override is not None else summary_calls.freshness
+    )
     methodology: dict[str, object] = {
         "metrics": metrics,
         "observation_window": window,
         "annualization_basis": "365d",
         "response_status": status.value,
+        "cmc_endpoints_skipped": summary_calls.endpoints_skipped,
+        "data_source_endpoints": summary_calls.data_source_endpoints,
     }
     if methodology_version is not None:
         methodology["version"] = methodology_version
@@ -4461,7 +4663,9 @@ async def _envelope(
         asset_cmc_ids=asset_ids,
         endpoints_called=summary_calls.endpoints,
         data_mode=summary_calls.data_mode,
-        freshness=summary_calls.freshness,
+        freshness=(
+            freshness_value.value if isinstance(freshness_value, Freshness) else freshness_value
+        ),
         credit_cost=summary_calls.credit_cost,
         engine_version=get_settings().engine_version,
         methodology=methodology,
@@ -4490,14 +4694,17 @@ async def _envelope(
         evidence=EvidenceMeta(
             evidence_id=evidence_id,
             data_mode=summary_calls.data_mode,  # type: ignore[arg-type]
-            freshness=summary_calls.freshness,  # type: ignore[arg-type]
+            freshness=freshness_value,  # type: ignore[arg-type]
             retrieved_at_utc=summary_calls.retrieved_at,
             source_timestamps=summary_calls.source_timestamps,
             cmc_endpoints_called=summary_calls.endpoints,
+            cmc_endpoints_skipped=summary_calls.endpoints_skipped,
+            data_source_endpoints=summary_calls.data_source_endpoints,
             cmc_credit_cost=summary_calls.credit_cost,
             cache_hit=summary_calls.cache_hit,
         ),
         field_provenance=field_provenance,
         limitations=limitations,
         warnings=clean_warnings,
+        agent_actions=agent_actions or [],
     )

@@ -199,7 +199,6 @@ export function disclaimerContextForTool(toolName: string): DisclaimerContext {
       return "hidden_gems";
     case "analyze_momentum":
     case "analyze_market_regime":
-    case "get_altcoin_season_index":
     case "analyze_derivatives":
       return "trading_signal";
     case "analyze_asset":

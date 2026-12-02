@@ -90,8 +90,6 @@ export function LoginForm({
 
   useEffect(() => {
     if (!signedOut && !passwordUpdated) return;
-    setShowSignedOut(Boolean(signedOut));
-    setShowPasswordUpdated(Boolean(passwordUpdated));
     flashTimer.current = window.setTimeout(() => {
       setShowSignedOut(false);
       setShowPasswordUpdated(false);

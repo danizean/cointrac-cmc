@@ -307,7 +307,7 @@ async def test_phase2_momentum_reconstruction_coverage_bounds_and_stability() ->
     partial_row["quote"]["USD"]["percent_change_7d"] = None  # type: ignore[index]
     partial_row["quote"]["USD"]["percent_change_60d"] = None  # type: ignore[index]
     handlers = common_handlers()
-    handlers["/v2/cryptocurrency/quotes/latest"] = {
+    handlers["/v3/cryptocurrency/quotes/latest"] = {
         "data": {"1": btc_row, "5426": partial_row},
         "status": STATUS,
     }
@@ -348,7 +348,7 @@ async def test_phase3_anomalies_market_quality_mad_universe_and_missing_benchmar
     )
     all_rows = [btc, *peers, thin_pump, liq_crash, ext_tail]
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {"data": all_rows, "status": STATUS}
+    handlers["/v3/cryptocurrency/listings/latest"] = {"data": all_rows, "status": STATUS}
     res = await detect_market_anomalies(
         DetectAnomaliesInput(universe_size=50), deps=envelope_deps(Scripted(handlers))[0]
     )
@@ -373,7 +373,7 @@ async def test_phase3_anomalies_market_quality_mad_universe_and_missing_benchmar
 
     # Missing BTC benchmark skips btc_divergences cleanly without fabricating zero
     no_btc_handlers = common_handlers()
-    no_btc_handlers["/v1/cryptocurrency/listings/latest"] = {
+    no_btc_handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [*peers, liq_crash],
         "status": STATUS,
     }
@@ -385,7 +385,7 @@ async def test_phase3_anomalies_market_quality_mad_universe_and_missing_benchmar
 
     # Sample below MIN_ANOMALY_SAMPLE (too small universe): INSUFFICIENT_DATA cleanly
     small_handlers = common_handlers()
-    small_handlers["/v1/cryptocurrency/listings/latest"] = {
+    small_handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [btc, peers[0]],
         "status": STATUS,
     }
@@ -544,7 +544,9 @@ async def test_phase4_universe_classification_weights_and_outcome_survivorship()
     assert q.data.pending_7d_count == 1
     assert q.data.invalidated_count == 1
     assert q.data.rows[0].positive_7d_rate == pytest.approx(0.5)
-    assert q.data.rows[0].mean_mae_30d == pytest.approx(0.0)
+    assert q.data.rows[0].mean_mae_30d is None
+    assert q.data.rows[0].matured_30d_count == 0
+    assert q.data.matured_30d_count == 0
     assert any("SURVIVORSHIP_AND_INCOMPLETE_WINDOW_CAVEAT" in w for w in q.warnings)
     assert (q.methodology.parameters or {})["outcome_denominator"] == (
         "matured_non_invalidated_evaluated_7d"
@@ -630,7 +632,7 @@ async def test_phase7_mcp_contract_14_tools_schemas_and_error_safety() -> None:
     from mcp.server.mcpserver.exceptions import ToolError
 
     tools = await mcp.list_tools()
-    assert len(tools) == 15
+    assert len(tools) == 14
     registered_names = {t.name for t in tools}
     for t in tools:
         assert t.description and len(t.description) > 20
@@ -683,7 +685,7 @@ async def test_v12_canonical_resolver_distinguishes_map_fallback_from_symbol_not
         return {"status": STATUS, "data": data}
 
     handlers["/v1/cryptocurrency/map"] = map_handler
-    handlers["/v2/cryptocurrency/quotes/latest"] = quotes_handler
+    handlers["/v3/cryptocurrency/quotes/latest"] = quotes_handler
     deps, _ = envelope_deps(Scripted(handlers))
 
     opg_res = await analyze_asset(AnalyzeAssetInput(symbol="OPG"), deps=deps)
@@ -839,7 +841,9 @@ def test_v12_derivatives_venue_concentration_and_funding_counts() -> None:
         "USD",
         expected_symbol="ETH",
     )
-    assert parsed.funding_rate is None
+    # 600*0.0001 + 250*0.0002 + 50*0.00015, weighted by included OI. Not an 8h rate.
+    assert parsed.funding_rate == pytest.approx(0.00013055555555555555)
+    assert any("not normalized" in note.lower() for note in parsed.limitations)
     assert parsed.venue_count == 4
     assert parsed.top1_venue_oi_share_pct == pytest.approx(60.0)
     assert parsed.top3_venue_oi_share_pct == pytest.approx(95.0)

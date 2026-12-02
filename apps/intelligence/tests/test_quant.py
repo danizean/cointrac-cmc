@@ -631,6 +631,39 @@ def test_screen_movers_max_7d_gain_pct_and_structured_multi_horizon_risk() -> No
         )
 
 
+def test_screen_movers_can_drop_extended_chase_profiles() -> None:
+    calm = UniverseAsset(
+        "CALM",
+        market_cap=500_000_000,
+        volume_24h=20_000_000,
+        percent_change_24h=1.2,
+        percent_change_7d=4.0,
+        percent_change_30d=6.0,
+        percent_change_60d=2.0,
+    )
+    blowoff = UniverseAsset(
+        "BLOW",
+        market_cap=500_000_000,
+        volume_24h=20_000_000,
+        percent_change_24h=-12.0,
+        percent_change_7d=-5.0,
+        percent_change_30d=140.0,
+        percent_change_60d=80.0,
+    )
+    kept_by_default = screen_movers([calm, blowoff], btc_percent_change_7d=1.0, limit=10)
+    assert {row.symbol for row in kept_by_default} == {"CALM", "BLOW"}
+    dropped: list[str] = []
+    kept = screen_movers(
+        [calm, blowoff],
+        btc_percent_change_7d=1.0,
+        limit=10,
+        exclude_chase_profiles=True,
+        dropped_chase=dropped,
+    )
+    assert [row.symbol for row in kept] == ["CALM"]
+    assert dropped == ["BLOW"]
+
+
 def test_sector_benchmark_excess_return_and_timestamp_alignment() -> None:
     from app.quant.sectors import (
         MAX_BENCHMARK_TIMESTAMP_SKEW_SECONDS,
@@ -698,6 +731,18 @@ def test_sector_outlier_guard_and_excess_rotation_classification() -> None:
     assert (
         classify_rotation_signal(
             4.96, -4.89, 88.0, excess_24h=1.34, excess_7d=0.38, sample_sufficient=True
+        )
+        == "LEADING"
+    )
+    assert (
+        classify_rotation_signal(
+            -0.317, 2.4, 48.0, excess_24h=0.286, excess_7d=0.750, sample_sufficient=True
+        )
+        == "LEADING"
+    )
+    assert (
+        classify_rotation_signal(
+            0.4, -1.2, 60.0, excess_24h=0.08, excess_7d=-0.91, sample_sufficient=True
         )
         == "GAINING_MOMENTUM"
     )

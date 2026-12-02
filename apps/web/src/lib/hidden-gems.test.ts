@@ -26,9 +26,11 @@ describe("Hidden Gems frontend helpers", () => {
         min_score: 70,
         confidence: "HIGH",
         eligibility: "ELIGIBLE",
+        latest_run_only: false,
+        deduplicate_by_asset: false,
         limit: 50,
       }),
-      "?track=EARLY&horizon=SWING&min_score=70&confidence=HIGH&eligibility=ELIGIBLE&limit=50",
+      "?track=EARLY&horizon=SWING&min_score=70&confidence=HIGH&eligibility=ELIGIBLE&latest_run_only=false&deduplicate_by_asset=false&limit=50",
     );
   });
 
@@ -115,12 +117,21 @@ describe("Hidden Gems frontend helpers", () => {
         adjusted_score: 85.1,
         eligibility_status: "ELIGIBLE",
       },
+      {
+        ...base,
+        id: "c4",
+        asset_id: "a-rej",
+        symbol: "REJ",
+        adjusted_score: 95.0,
+        eligibility_status: "REJECTED",
+      },
     ]);
-    assert.equal(grouped.length, 2);
+    assert.equal(grouped.length, 3);
     assert.equal(grouped[0]?.primary.symbol, "BLESS");
     assert.equal(grouped[0]?.primary.id, "c2"); // ELIGIBLE takes priority over WATCH
     assert.equal(grouped[0]?.variants.length, 2);
     assert.equal(grouped[1]?.primary.symbol, "TFUEL");
+    assert.equal(grouped[2]?.primary.symbol, "REJ"); // REJECTED stays behind ELIGIBLE even with higher score
   });
 
   it("picks latest COMPLETED or PARTIAL scan run id before falling back to failed scans", () => {

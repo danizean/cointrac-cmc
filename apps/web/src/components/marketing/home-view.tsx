@@ -293,7 +293,7 @@ export function HomeView() {
                   <span className="text-foreground">{publicMcpUrl()}</span>
                   <span className="mx-2 text-border-strong">·</span>
                   <span>
-                    {locale === "id" ? "15 tools · skema terketik" : "15 tools · typed schemas"}
+                    {locale === "id" ? "14 tools · skema terketik" : "14 tools · typed schemas"}
                   </span>
                 </div>
                 <p className="mt-3 text-xs leading-relaxed text-subtle-foreground">

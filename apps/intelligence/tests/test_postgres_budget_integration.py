@@ -97,7 +97,7 @@ def _reserve(conn, key: str, budget: int = 1) -> bool:
         """
         SELECT allowed
         FROM public.cointrac_reserve_cmc_credit(
-            %s, '/v2/cryptocurrency/quotes/latest', 1, %s,
+            %s, '/v3/cryptocurrency/quotes/latest', 1, %s,
             'standard', 'MISS', 'user', 1
         )
         """,
@@ -143,7 +143,7 @@ def test_unknown_hold_and_known_reconcile(pg_conn) -> None:
         SELECT credit_status, credit_cost, released
         FROM public.cointrac_reconcile_cmc_credit(
             'cmc:pg-hold', 'unknown', NULL, 'transient_error', 1,
-            '/v2/cryptocurrency/quotes/latest', 'MISS', 'user', 1
+            '/v3/cryptocurrency/quotes/latest', 'MISS', 'user', 1
         )
         """
     ).fetchone()
@@ -153,7 +153,7 @@ def test_unknown_hold_and_known_reconcile(pg_conn) -> None:
         SELECT credit_status, released
         FROM public.cointrac_reconcile_cmc_credit(
             'cmc:pg-hold', 'released', NULL, 'transient_error', 1,
-            '/v2/cryptocurrency/quotes/latest', 'MISS', 'user', 1
+            '/v3/cryptocurrency/quotes/latest', 'MISS', 'user', 1
         )
         """
     ).fetchone()
@@ -164,7 +164,7 @@ def test_unknown_hold_and_known_reconcile(pg_conn) -> None:
         SELECT credit_status, credit_cost, released
         FROM public.cointrac_reconcile_cmc_credit(
             'cmc:pg-known', 'known', 2, NULL, 1,
-            '/v2/cryptocurrency/quotes/latest', 'MISS', 'user', 1
+            '/v3/cryptocurrency/quotes/latest', 'MISS', 'user', 1
         )
         """
     ).fetchone()

@@ -49,7 +49,8 @@ export function formatQuoteCurrency(
     })}`;
   }
 
-  const maximumFractionDigits = abs >= 100 ? 2 : abs >= 1 ? 3 : 6;
+  const maximumFractionDigits =
+    abs >= 100 ? 2 : abs >= 1 ? 3 : abs >= 0.0001 ? 6 : abs >= 0.000001 ? 8 : 10;
   const minimumFractionDigits = code === "JPY" || code === "IDR" ? 0 : 2;
   try {
     return new Intl.NumberFormat("en-US", {
@@ -110,6 +111,16 @@ export function formatPct(
   const decimals = options?.decimals ?? 2;
   const sign = options?.signed && value > 0 ? "+" : "";
   return `${sign}${value.toFixed(decimals)}%`;
+}
+
+export function formatPp(
+  value: number | null | undefined,
+  options?: { signed?: boolean; decimals?: number },
+): string {
+  if (!isFiniteNumber(value)) return MISSING;
+  const decimals = options?.decimals ?? 2;
+  const sign = options?.signed && value > 0 ? "+" : "";
+  return `${sign}${value.toFixed(decimals)} pp`;
 }
 
 export function formatNumber(

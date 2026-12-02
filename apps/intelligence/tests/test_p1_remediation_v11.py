@@ -117,7 +117,7 @@ async def test_p1_1_scan_movers_liquidity_flags_and_exclusion_tradeoff() -> None
         tags=["layer-1"],
     )
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {"data": [btc, solid, yzy], "status": STATUS}
+    handlers["/v3/cryptocurrency/listings/latest"] = {"data": [btc, solid, yzy], "status": STATUS}
     gateway = Scripted(handlers)
     deps, _ = envelope_deps(gateway)
 
@@ -152,8 +152,8 @@ async def test_p1_2_relative_strength_formulas_consistent_across_tools() -> None
     eth = _coin_with_quotes(1027, "ETH", c24=3.0, c7=15.5, c30=8.0, mcap=4.0e11, vol=1.5e10)
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {"data": [btc, eth], "status": STATUS}
-    handlers["/v2/cryptocurrency/quotes/latest"] = {
+    handlers["/v3/cryptocurrency/listings/latest"] = {"data": [btc, eth], "status": STATUS}
+    handlers["/v3/cryptocurrency/quotes/latest"] = {
         "data": {"1": btc, "1027": eth},
         "status": STATUS,
     }
@@ -222,7 +222,7 @@ async def test_p1_3_btc_divergence_two_sided_and_zero_safe() -> None:
     sol = _coin_with_quotes(5426, "SOL", c24=2.2, c7=4.1, c30=6.1, mcap=9.0e10, vol=4.5e9)
 
     handlers = common_handlers()
-    handlers["/v1/cryptocurrency/listings/latest"] = {
+    handlers["/v3/cryptocurrency/listings/latest"] = {
         "data": [btc, eth, sol, wlfi_coin, tail_coin],
         "status": STATUS,
     }
@@ -506,7 +506,7 @@ async def test_p1_5_historical_macro_skew_and_regime_conflict() -> None:
                     for i in range(6)
                 ],
             ]
-            handlers["/v1/cryptocurrency/listings/latest"] = {"data": majors, "status": STATUS}
+            handlers["/v3/cryptocurrency/listings/latest"] = {"data": majors, "status": STATUS}
             handlers["/v1/global-metrics/quotes/historical"] = {
                 "data": {
                     "quotes": [

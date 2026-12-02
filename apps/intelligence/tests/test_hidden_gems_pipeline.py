@@ -229,7 +229,7 @@ class _RecordingGateway:
             source_timestamp=NOW,
             retrieved_at=NOW,
         )
-        if endpoint == "/v1/cryptocurrency/listings/latest":
+        if endpoint == "/v3/cryptocurrency/listings/latest":
             assert params.get("convert") == "USD"
             return _make_listings_payload(), meta
         if endpoint == "/v1/global-metrics/quotes/latest":
@@ -335,7 +335,7 @@ def _install_env(
     if budget_cutoff:
         asyncio.run(
             budget.record_upstream_call(
-                endpoint="/v1/cryptocurrency/listings/latest",
+                endpoint="/v3/cryptocurrency/listings/latest",
                 credit_cost=budget.monthly_budget,
             )
         )
@@ -399,7 +399,7 @@ def test_single_pass_listings_shared_across_five_concurrent_scans() -> None:
 
         responses = asyncio.run(_run_five())
         assert len(responses) == 5
-        listings_calls = [c for c in gw.calls if c[0] == "/v1/cryptocurrency/listings/latest"]
+        listings_calls = [c for c in gw.calls if c[0] == "/v3/cryptocurrency/listings/latest"]
         stage2_calls = [c for c in listings_calls if c[1].get("limit") == 250]
         assert len(stage2_calls) == 1
         assert len(listings_calls) <= 2

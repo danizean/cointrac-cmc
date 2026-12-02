@@ -239,7 +239,9 @@ export function CoinTracAIConsole({
   const quota = liveQuota ?? cachedStatus?.value.quota ?? null;
   const recentLogs = liveLogs ?? cachedStatus?.value.recent_logs ?? [];
   const quotaVisibleRef = useRef(quota !== null);
-  quotaVisibleRef.current = quota !== null;
+  useEffect(() => {
+    quotaVisibleRef.current = quota !== null;
+  }, [quota]);
 
   const loadStatus = useCallback(async () => {
     if (!quotaVisibleRef.current) setStatusLoading(true);
@@ -256,11 +258,23 @@ export function CoinTracAIConsole({
   }, []);
 
   useEffect(() => {
+    let active = true;
     if (readDeskCache<AIStatusPayload>(AI_STATUS_CACHE_KEY)) {
-      setStatusLoading(false);
+      queueMicrotask(() => {
+        if (active) setStatusLoading(false);
+      });
     }
-    if (deskCacheFresh(AI_STATUS_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) return;
-    void loadStatus();
+    if (deskCacheFresh(AI_STATUS_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
+      return () => {
+        active = false;
+      };
+    }
+    void Promise.resolve().then(() => {
+      if (active) void loadStatus();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadStatus]);
 
   useEffect(() => {

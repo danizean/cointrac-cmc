@@ -43,9 +43,11 @@ from app.services.budget import (
 )
 from app.services.daily_closes import (
     DAILY_CLOSE_SOURCE,
+    OHLCV_DAILY_CLOSE_SOURCE,
     DailyCloseRow,
     MemoryDailyCloseStore,
     capture_daily_closes_from_listings,
+    retain_ohlcv_daily_closes,
 )
 from app.services.evidence import MemoryEvidence
 from app.services.intelligence import (
@@ -293,7 +295,7 @@ async def test_03_budget_state_machine_exact_thresholds_and_telemetry() -> None:
         now=lambda: NOW,
     )
     cons_expensive = await budget_cons.check_upstream_allowed("/v1/cryptocurrency/category")
-    cons_standard = await budget_cons.check_upstream_allowed("/v1/cryptocurrency/listings/latest")
+    cons_standard = await budget_cons.check_upstream_allowed("/v3/cryptocurrency/listings/latest")
     assert cons_expensive.state == "CONSERVATION"
     assert cons_expensive.allowed is False
     assert cons_standard.allowed is True
@@ -305,9 +307,9 @@ async def test_03_budget_state_machine_exact_thresholds_and_telemetry() -> None:
         store=MemoryBudgetStore([UsageEvent("/v1/a", 9_500, created_at=NOW)]),
         now=lambda: NOW,
     )
-    emerg_user = await budget_emerg.check_upstream_allowed("/v1/cryptocurrency/listings/latest")
+    emerg_user = await budget_emerg.check_upstream_allowed("/v3/cryptocurrency/listings/latest")
     emerg_warmer = await budget_emerg.check_upstream_allowed(
-        "/v1/cryptocurrency/listings/latest", priority="core_warmer"
+        "/v3/cryptocurrency/listings/latest", priority="core_warmer"
     )
     assert emerg_user.state == "EMERGENCY"
     assert emerg_user.allowed is False
@@ -321,7 +323,7 @@ async def test_03_budget_state_machine_exact_thresholds_and_telemetry() -> None:
         now=lambda: NOW,
     )
     cut_warmer = await budget_cut.check_upstream_allowed(
-        "/v1/cryptocurrency/listings/latest", priority="core_warmer"
+        "/v3/cryptocurrency/listings/latest", priority="core_warmer"
     )
     assert cut_warmer.state == "CUTOFF"
     assert cut_warmer.allowed is False
@@ -370,7 +372,7 @@ async def test_04_and_05_credit_cost_from_status_and_cache_hits_record_zero() ->
         now=lambda: NOW,
     )
     snap_store = MemorySnapshotStore()
-    url = f"{BASE}/v1/cryptocurrency/listings/latest"
+    url = f"{BASE}/v3/cryptocurrency/listings/latest"
     params: dict[str, object] = {"start": 1, "limit": 200, "convert": "USD"}
 
     with respx.mock(assert_all_called=False) as router:
@@ -386,9 +388,9 @@ async def test_04_and_05_credit_cost_from_status_and_cache_hits_record_zero() ->
             sleep=_noop_sleep,
             now=lambda: NOW,
         ) as client:
-            _, first = await client.fetch("/v1/cryptocurrency/listings/latest", params)
+            _, first = await client.fetch("/v3/cryptocurrency/listings/latest", params)
             # L1 cache hit
-            _, l1_hit = await client.fetch("/v1/cryptocurrency/listings/latest", params)
+            _, l1_hit = await client.fetch("/v3/cryptocurrency/listings/latest", params)
         # Fresh CMCClient with empty L1 hits L2 snapshot cache
         async with CMCClient(
             api_key="server-key",
@@ -399,7 +401,7 @@ async def test_04_and_05_credit_cost_from_status_and_cache_hits_record_zero() ->
             sleep=_noop_sleep,
             now=lambda: NOW,
         ) as client2:
-            _, l2_hit = await client2.fetch("/v1/cryptocurrency/listings/latest", params)
+            _, l2_hit = await client2.fetch("/v3/cryptocurrency/listings/latest", params)
 
     assert route.call_count == 1
     assert first.credit_cost == 3
@@ -427,7 +429,7 @@ async def test_06_byok_excluded_from_server_budget_and_survives_cutoff() -> None
         now=lambda: NOW,
     )
     snap_store = MemorySnapshotStore()
-    url = f"{BASE}/v2/cryptocurrency/quotes/latest"
+    url = f"{BASE}/v3/cryptocurrency/quotes/latest"
 
     with respx.mock(assert_all_called=False) as router:
         route = router.get(url).mock(
@@ -447,12 +449,12 @@ async def test_06_byok_excluded_from_server_budget_and_survives_cutoff() -> None
         ) as client:
             # Server-key call blocked at CUTOFF (zero upstream calls)
             with pytest.raises(CMCEndpointUnavailableError):
-                await client.fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+                await client.fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
             assert route.call_count == 0
 
             # BYOK call STILL works during server CUTOFF and does NOT record into server budget
             payload, meta = await client.fetch(
-                "/v2/cryptocurrency/quotes/latest",
+                "/v3/cryptocurrency/quotes/latest",
                 {"id": "1"},
                 override_api_key="caller_owned_byok_key_12345",
             )
@@ -587,7 +589,7 @@ async def test_09_warmer_prevents_duplicate_tasks_on_repeated_start() -> None:
 @pytest.mark.asyncio
 async def test_10_and_11_daily_closes_idempotent_zero_cmc_calls() -> None:
     params: dict[str, object] = {"start": 1, "limit": 200, "convert": "USD"}
-    endpoint = "/v1/cryptocurrency/listings/latest"
+    endpoint = "/v3/cryptocurrency/listings/latest"
     snap = StoredSnapshot(
         cache_key=cache_key(endpoint, params),
         endpoint=endpoint,
@@ -697,6 +699,60 @@ async def test_12_and_14_historical_performance_uses_warehouse_after_30_days_and
 
 
 @pytest.mark.asyncio
+async def test_retained_ohlcv_covers_a_later_plan_refusal() -> None:
+    close_store = MemoryDailyCloseStore()
+    end = date(2026, 11, 24)
+    for cmc_id, base in ((5426, 150.0), (1, 85000.0)):
+        points = [
+            (
+                datetime(end.year, end.month, end.day, tzinfo=UTC) - timedelta(days=29 - offset),
+                base * (1.0 + offset / 1000.0),
+            )
+            for offset in range(30)
+        ]
+        written = await retain_ohlcv_daily_closes(
+            close_store,
+            cmc_id,
+            points,
+            retrieved_at=NOW,
+        )
+        assert written == 30
+
+    with respx.mock(assert_all_called=False) as router:
+        router.get(f"{BASE}/v5/cryptocurrency/ohlcv/historical").mock(
+            return_value=httpx.Response(403, json={"status": {"error_code": 1006}})
+        )
+        async with CMCClient(
+            api_key="server-key",
+            base_url=BASE,
+            snapshot_store=MemorySnapshotStore(),
+            simulate_basic_tier=False,
+            sleep=_noop_sleep,
+            now=lambda: NOW,
+        ) as gateway:
+            deps = ServiceDeps(
+                gateway=gateway,
+                evidence=MemoryEvidence(),
+                assets=StaticAssets(),
+                sectors=SectorBook(),
+                capabilities=AllAllowedCapabilities(),
+                now=lambda: NOW,
+                daily_closes=close_store,
+            )
+            result = await intelligence.get_historical_performance(
+                HistoricalPerformanceInput(symbol="SOL", count=30),
+                deps=deps,
+            )
+
+    assert result.status == EvidenceStatus.PARTIAL
+    assert result.data.overlap_days == 30
+    assert result.data.annualized_volatility is not None
+    assert OHLCV_DAILY_CLOSE_SOURCE in result.methodology.observation_window
+    assert "not official CMC OHLCV" not in result.methodology.observation_window
+    assert any("stored official OHLCV" in note for note in result.limitations)
+
+
+@pytest.mark.asyncio
 async def test_13_historical_performance_keeps_fallback_before_30_days() -> None:
     close_store = MemoryDailyCloseStore()
     await _seed_warehouse_series(close_store, 5426, 29, base_price=150.0, step_wave=0.04)
@@ -753,7 +809,7 @@ async def test_15_historical_global_and_fear_greed_use_24h_ttl_and_enrich_workfl
         router.get(f"{BASE}/v3/fear-and-greed/latest").mock(
             return_value=httpx.Response(200, json=_fear_latest_payload())
         )
-        router.get(f"{BASE}/v1/cryptocurrency/listings/latest").mock(
+        router.get(f"{BASE}/v3/cryptocurrency/listings/latest").mock(
             return_value=httpx.Response(200, json=_listings_payload())
         )
         gh_route = router.get(f"{BASE}/v1/global-metrics/quotes/historical").mock(
@@ -830,7 +886,7 @@ async def test_16_sector_403_degrades_to_verified_snapshot_fallback() -> None:
     snap_store = MemorySnapshotStore({snap.cache_key: snap})
 
     with respx.mock(assert_all_called=False) as router:
-        router.get(f"{BASE}/v1/cryptocurrency/listings/latest").mock(
+        router.get(f"{BASE}/v3/cryptocurrency/listings/latest").mock(
             return_value=httpx.Response(200, json=_listings_payload())
         )
         router.get(f"{BASE}/v1/cryptocurrency/category").mock(

@@ -149,6 +149,7 @@ export interface ScanMoversInput {
   rank_by?: RankBy;
   limit?: number;
   universe_size?: number;
+  exclude_chase_profiles?: boolean;
 }
 
 export interface MoverRow {
@@ -599,54 +600,9 @@ export interface HealthResponse {
   engine_version: string;
 }
 
-export interface AltcoinSeasonCoin {
-  cmc_id: number | null;
-  symbol: string;
-  name: string;
-  market_cap: number | null;
-  return_90d_pct: number;
-  excess_vs_btc_90d_pct: number;
-}
-
-export interface AltcoinSeasonHorizon {
-  horizon: "7d" | "30d" | "90d";
-  sample_size: number;
-  outperforming_count: number;
-  index: number | null;
-  benchmark_return_pct: number | null;
-}
-
-export interface AltcoinSeasonExclusions {
-  verified_stablecoin: number;
-  wrapped_asset: number;
-  tokenized_equity_rwa: number;
-  leveraged_token: number;
-  missing_market_cap: number;
-  missing_90d_return: number;
-}
-
-export interface AltcoinSeasonData {
-  quote_currency: string;
-  index: number | null;
-  season: "ALTCOIN_SEASON" | "BITCOIN_SEASON" | "NEUTRAL" | null;
-  sample_size: number;
-  target_sample_size: number;
-  minimum_sample_size: number;
-  outperforming_count: number;
-  btc_return_90d_pct: number | null;
-  median_alt_return_90d_pct: number | null;
-  altcoin_season_min_index: number;
-  bitcoin_season_max_index: number;
-  horizons: AltcoinSeasonHorizon[];
-  leaders: AltcoinSeasonCoin[];
-  laggards: AltcoinSeasonCoin[];
-  exclusions: AltcoinSeasonExclusions;
-}
-
 export type ToolName =
   | "get_market_overview"
   | "analyze_market_regime"
-  | "get_altcoin_season_index"
   | "scan_market_movers"
   | "compare_assets"
   | "analyze_asset"

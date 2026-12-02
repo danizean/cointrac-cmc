@@ -28,6 +28,8 @@ RegimeConfidence = Literal["HIGH", "MEDIUM", "LOW"]
 TaxonomySource = Literal["cmc_category", "listings_tag_fallback"]
 MarketQualityClass = Literal["TRUSTED_LIQUIDITY", "LOW_LIQUIDITY_THIN_BOOK", "UNKNOWN_LIQUIDITY"]
 _SYMBOL = re.compile(r"^[A-Z0-9]{1,20}$")
+# Letters and digits in any script, without underscore. Matches str.isalnum().
+SYMBOL_PATH_PATTERN = r"^[^\W_]{1,20}$"
 SUPPORTED_QUOTE_CURRENCIES: frozenset[str] = frozenset(
     {
         "USD",
@@ -81,9 +83,13 @@ SUPPORTED_QUOTE_CURRENCIES: frozenset[str] = frozenset(
 
 
 def _normalize_symbol(value: str) -> str:
-    symbol = value.strip().upper()
-    if _SYMBOL.fullmatch(symbol) is None:
+    symbol = value.strip()
+    if not 1 <= len(symbol) <= 20 or not all(ch.isalnum() for ch in symbol):
         raise ValueError("symbol must be 1-20 letters or digits")
+    if symbol.isascii():
+        symbol = symbol.upper()
+        if _SYMBOL.fullmatch(symbol) is None:
+            raise ValueError("symbol must be 1-20 letters or digits")
     return symbol
 
 
@@ -114,14 +120,43 @@ class MarketOverviewData(StrictModel):
     total_market_cap_change_24h_pct: FiniteFloat | None = None
     btc_dominance: FiniteFloat | None = None
     eth_dominance: FiniteFloat | None = None
-    btc_dominance_change_24h: FiniteFloat | None = None
+    btc_dominance_change_24h: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Change in BTC dominance in percentage points, not a percent return. "
+            "Identical to btc_dominance_change_24h_pp."
+        ),
+    )
+    btc_dominance_change_24h_pp: FiniteFloat | None = Field(
+        default=None,
+        description="BTC dominance change over 24h in percentage points.",
+    )
     fear_greed_value: FiniteFloat | None = None
     fear_greed_classification: str | None = None
     top50_breadth_positive_pct: FiniteFloat | None = None
-    total_market_cap_change_7d_pct: FiniteFloat | None = None
+    total_market_cap_change_7d_pct: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "7d percent change of total market cap from the historical macro series. "
+            "Not comparable with live listings returns when historical_context_skew_hours "
+            "exceeds the skew SLA."
+        ),
+    )
     total_market_cap_change_30d_pct: FiniteFloat | None = None
-    btc_dominance_change_7d: FiniteFloat | None = None
-    btc_dominance_change_30d: FiniteFloat | None = None
+    btc_dominance_change_7d: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Change in BTC dominance over 7d in percentage points. Identical to "
+            "btc_dominance_change_7d_pp. Not comparable with live listings returns "
+            "when the historical series is skewed."
+        ),
+    )
+    btc_dominance_change_7d_pp: FiniteFloat | None = None
+    btc_dominance_change_30d: FiniteFloat | None = Field(
+        default=None,
+        description="Change in BTC dominance over 30d in percentage points.",
+    )
+    btc_dominance_change_30d_pp: FiniteFloat | None = None
     fear_greed_avg_7d: FiniteFloat | None = None
     fear_greed_avg_30d: FiniteFloat | None = None
     fear_greed_change_7d: FiniteFloat | None = None
@@ -175,6 +210,14 @@ class ScanMoversInput(StrictModel):
     include_leveraged_tokens: bool = False
     min_trusted_volume_24h_usd: FiniteFloat | None = Field(default=None, ge=0.0)
     exclude_low_liquidity: bool = False
+    exclude_chase_profiles: bool = Field(
+        default=False,
+        description=(
+            "When true, drop coins already in an extended rally (7d at least 50% or 30d at "
+            "least 100%), including sharp retracements and potential exhaustion of those "
+            "rallies, before ranking. Default false keeps those coins and labels the risk."
+        ),
+    )
 
     @field_validator("quote_currency")
     @classmethod
@@ -405,7 +448,14 @@ class AnalyzeAssetData(StrictModel):
     momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
     annualized_volatility: FiniteFloat | None = None
     max_drawdown: FiniteFloat | None = None
-    price_performance: list[PricePerformance] = Field(default_factory=list)
+    price_performance: list[PricePerformance] = Field(
+        default_factory=list,
+        description=(
+            "Empty when the price-performance endpoint returned no periods or is "
+            "tier-restricted. Read field_provenance.price_performance before treating "
+            "an empty list as a flat history."
+        ),
+    )
     dex: DexProfileData | None = None
     airdrop: AirdropSignal | None = None
     holder_trend: HolderTrendData | None = None
@@ -458,7 +508,15 @@ class MomentumRow(StrictModel):
     benchmark_btc_change_7d_pct: FiniteFloat | None = None
     benchmark_timestamp: str | None = None
     composite_momentum_score: FiniteFloat | None = None
-    timeframes_available: int | None = Field(default=None, ge=0, le=4)
+    timeframes_available: int | None = Field(
+        default=None,
+        ge=0,
+        le=4,
+        description=(
+            "Count of score horizons with a return (24h, 7d, 30d, 60d). "
+            "1h and 90d are returned as context and are not part of this count."
+        ),
+    )
     momentum_weight_coverage: FiniteFloat | None = Field(default=None, ge=0.0, le=1.0)
     momentum_missing_timeframes: list[str] = Field(default_factory=list)
     momentum_effective_weights: dict[str, float] = Field(default_factory=dict)
@@ -563,15 +621,39 @@ class DetectAnomaliesData(StrictModel):
 
 class MarketRegimeData(StrictModel):
     regime: RegimeLabel | None = None
-    total_mcap_change_24h_pct: FiniteFloat | None = None
-    btc_dominance_change_24h: FiniteFloat | None = None
+    total_mcap_change_24h_pct: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "24h percent change of total market cap. Same quantity as "
+            "total_market_cap_change_24h_pct."
+        ),
+    )
+    total_market_cap_change_24h_pct: FiniteFloat | None = Field(
+        default=None,
+        description="Alias of total_mcap_change_24h_pct, matching get_market_overview.",
+    )
+    btc_dominance_change_24h: FiniteFloat | None = Field(
+        default=None,
+        description="BTC dominance change over 24h in percentage points, not a percent return.",
+    )
+    btc_dominance_change_24h_pp: FiniteFloat | None = None
     top50_breadth_positive_pct: FiniteFloat | None = None
     fear_greed_value: FiniteFloat | None = None
     btc_outperforming_median_alt: bool | None = None
     total_market_cap_change_7d_pct: FiniteFloat | None = None
     total_market_cap_change_30d_pct: FiniteFloat | None = None
-    btc_dominance_change_7d: FiniteFloat | None = None
-    btc_dominance_change_30d: FiniteFloat | None = None
+    btc_dominance_change_7d: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "BTC dominance change over 7d in percentage points, from the historical macro series."
+        ),
+    )
+    btc_dominance_change_7d_pp: FiniteFloat | None = None
+    btc_dominance_change_30d: FiniteFloat | None = Field(
+        default=None,
+        description="BTC dominance change over 30d in percentage points.",
+    )
+    btc_dominance_change_30d_pp: FiniteFloat | None = None
     fear_greed_avg_7d: FiniteFloat | None = None
     fear_greed_avg_30d: FiniteFloat | None = None
     fear_greed_change_7d: FiniteFloat | None = None
@@ -582,50 +664,6 @@ class MarketRegimeData(StrictModel):
     dominant_signals: list[str] = Field(default_factory=list)
     conflicting_signals: list[str] = Field(default_factory=list)
     rationale: list[str] = Field(default_factory=list)
-
-
-class AltcoinSeasonCoin(StrictModel):
-    cmc_id: int | None = None
-    symbol: str
-    name: str
-    market_cap: FiniteFloat | None = None
-    return_90d_pct: FiniteFloat
-    excess_vs_btc_90d_pct: FiniteFloat
-
-
-class AltcoinSeasonHorizon(StrictModel):
-    horizon: Literal["7d", "30d", "90d"]
-    sample_size: int = Field(ge=0)
-    outperforming_count: int = Field(ge=0)
-    index: FiniteFloat | None = None
-    benchmark_return_pct: FiniteFloat | None = None
-
-
-class AltcoinSeasonExclusions(StrictModel):
-    verified_stablecoin: int = Field(default=0, ge=0)
-    wrapped_asset: int = Field(default=0, ge=0)
-    tokenized_equity_rwa: int = Field(default=0, ge=0)
-    leveraged_token: int = Field(default=0, ge=0)
-    missing_market_cap: int = Field(default=0, ge=0)
-    missing_90d_return: int = Field(default=0, ge=0)
-
-
-class AltcoinSeasonData(StrictModel):
-    quote_currency: str
-    index: FiniteFloat | None = None
-    season: Literal["ALTCOIN_SEASON", "BITCOIN_SEASON", "NEUTRAL"] | None = None
-    sample_size: int = Field(ge=0)
-    target_sample_size: int = Field(ge=1)
-    minimum_sample_size: int = Field(ge=1)
-    outperforming_count: int = Field(ge=0)
-    btc_return_90d_pct: FiniteFloat | None = None
-    median_alt_return_90d_pct: FiniteFloat | None = None
-    altcoin_season_min_index: FiniteFloat
-    bitcoin_season_max_index: FiniteFloat
-    horizons: list[AltcoinSeasonHorizon] = Field(default_factory=list)
-    leaders: list[AltcoinSeasonCoin] = Field(default_factory=list)
-    laggards: list[AltcoinSeasonCoin] = Field(default_factory=list)
-    exclusions: AltcoinSeasonExclusions = Field(default_factory=AltcoinSeasonExclusions)
 
 
 class SectorRotationInput(StrictModel):
@@ -684,8 +722,19 @@ class SectorSnapshot(StrictModel):
     cap_weighted_change_7d_pct: FiniteFloat | None = None
     breadth_positive_24h_pct: FiniteFloat | None = None
     total_volume_24h: FiniteFloat | None = None
-    sector_volume_share_pct: FiniteFloat | None = None
+    sector_volume_share_pct: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Share of top-200 listings 24h volume, including stablecoins. "
+            "This is not a share of get_market_overview.total_volume_24h; those "
+            "aggregates use different CoinMarketCap definitions."
+        ),
+    )
     rotation_signal: RotationSignal | None = None
+    rotation_rule: str | None = Field(
+        default=None,
+        description="Rule id from sector_signal_rules that produced rotation_signal.",
+    )
     taxonomy_source: TaxonomySource | None = None
     sample_sufficient: bool | None = None
 
@@ -784,7 +833,17 @@ class DerivativePairObservation(StrictModel):
     funding_rate: FiniteFloat | None = None
     index_price: FiniteFloat | None = None
     index_basis: FiniteFloat | None = None
-    outlier_detected: bool | None = None
+    outlier_detected: bool | None = Field(
+        default=None,
+        description=(
+            "CoinMarketCap upstream outlier flag only. CoinTrac filters are "
+            "local_outlier_detected and local_exclusions."
+        ),
+    )
+    local_outlier_detected: bool = Field(
+        default=False,
+        description="True when CoinTrac excluded the pair for price dislocation or index basis.",
+    )
     exclusions: list[str] = Field(default_factory=list)
     cmc_source_exclusions: list[str] = Field(default_factory=list)
     local_exclusions: list[str] = Field(default_factory=list)
@@ -847,7 +906,13 @@ class ToolAvailability(StrictModel):
 class CapabilitiesData(StrictModel):
     quota_profile: str
     budget_state: str
-    utilization_pct: float | None = None
+    utilization_pct: float | None = Field(
+        default=None,
+        description=(
+            "Percent of the monthly credit budget on a 0-100 scale. "
+            "0.1896 means 0.1896 percent used, not 18.96 percent."
+        ),
+    )
     ledger_status: str
     data_mode: Literal["CACHED", "VERIFIED_SNAPSHOT_FALLBACK"]
     tools: list[ToolAvailability]
@@ -858,7 +923,13 @@ class DerivativesAnalysisData(StrictModel):
     cmc_id: int | None = None
     quote_currency: str
     mode: Literal["derivatives", "spot_stress_proxy"]
-    funding_rate: FiniteFloat | None = None
+    funding_rate: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Open-interest-weighted mean of exchange-reported funding rates on included "
+            "pairs. Not normalized to a common 8h interval."
+        ),
+    )
     open_interest: FiniteFloat | None = Field(
         default=None,
         description=(
@@ -994,5 +1065,14 @@ class DerivativesAnalysisData(StrictModel):
     market_pairs: list[DerivativePairObservation] = Field(default_factory=list)
     market_wide_liquidations: MarketWideLiquidationsContext | None = None
     derivatives_venues: DerivativesVenuesContext | None = None
-    spot_volume_24h: FiniteFloat | None = None
-    annualized_volatility: FiniteFloat | None = None
+    spot_volume_24h: FiniteFloat | None = Field(
+        default=None,
+        description="Not computed by analyze_derivatives. Use analyze_asset for spot volume.",
+    )
+    annualized_volatility: FiniteFloat | None = Field(
+        default=None,
+        description=(
+            "Not computed by analyze_derivatives. Use get_historical_performance "
+            "when a daily close series is available."
+        ),
+    )

@@ -56,16 +56,6 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     routingNote: "Classifies RISK_ON_ALTSEASON, BTC_LED_EXPANSION, RISK_OFF_STRESS, or RANGE_CONSOLIDATION.",
   },
   {
-    name: "get_altcoin_season_index",
-    label: "Altcoin Season Index",
-    method: "GET",
-    restPath: "/v1/intelligence/altcoin-season",
-    summary:
-      "Share of the 50 largest eligible alts beating Bitcoin on the 90-day simple return.",
-    routingNote:
-      "Excludes stablecoins, wrapped assets, tokenized equities, and leveraged tokens. Index >= 75 is altcoin season and <= 25 is bitcoin season. Below 30 names the season label stays null.",
-  },
-  {
     name: "scan_market_movers",
     label: "Scan Market Movers",
     method: "POST",

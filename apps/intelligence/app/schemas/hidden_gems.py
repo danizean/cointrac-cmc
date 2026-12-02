@@ -308,9 +308,16 @@ class QualityStatsRow(StrictModel):
     effective_tier: str
     total_tracked: int
     evaluated_7d: int
+    matured_30d_count: int = 0
     positive_7d_rate: float | None = None
     avg_rel_btc_7d: float | None = None
-    mean_mae_30d: float | None = None
+    mean_mae_30d: float | None = Field(
+        default=None,
+        description=(
+            "Mean MAE among checkpoints with a matured ret_30d. Null when none have "
+            "reached T+30d. Interim mae_30d on pending checkpoints is excluded."
+        ),
+    )
 
 
 class HiddenGemCandidatesInput(StrictModel):
@@ -389,6 +396,7 @@ class HiddenGemQualityStatsData(StrictModel):
     total_tracked: int = Field(ge=0)
     pending_7d_count: int = Field(default=0, ge=0)
     matured_evaluated_7d_count: int = Field(default=0, ge=0)
+    matured_30d_count: int = Field(default=0, ge=0)
     invalidated_count: int = Field(default=0, ge=0)
     outcome_status_note: str | None = None
     filters: dict[str, object] = Field(default_factory=dict)

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from app.api.deps import AuthContext, require_api_key
 from app.schemas.envelope import EvidenceEnvelope
 from app.schemas.tools import (
-    AltcoinSeasonData,
+    SYMBOL_PATH_PATTERN,
     AnalyzeAssetData,
     AnalyzeAssetInput,
     AnalyzeMomentumData,
@@ -128,7 +128,7 @@ async def asset(
     symbol: str = Path(
         min_length=1,
         max_length=20,
-        pattern=r"^[A-Za-z0-9]{1,20}$",
+        pattern=SYMBOL_PATH_PATTERN,
         description="Asset ticker symbol (e.g. SOL, BTC, ETH)",
         examples=["SOL"],
     ),
@@ -207,32 +207,6 @@ async def regime(
     )
 
 
-@router.get(
-    "/altcoin-season",
-    summary="Altcoin Season Index",
-    description=(
-        "Share of the 50 largest eligible alts whose CoinMarketCap "
-        "percent_change_90d is strictly above Bitcoin. Excludes verified stablecoins, "
-        "wrapped assets, tokenized equities, and leveraged tokens. Index >= 75 is "
-        "altcoin season and index <= 25 is bitcoin season. 7d and 30d breadth use the same cohort."
-    ),
-)
-async def altcoin_season(
-    background: BackgroundTasks,
-    quote_currency: str = Depends(_quote_param),
-    auth: AuthContext = Depends(require_api_key),
-) -> EvidenceEnvelope[AltcoinSeasonData]:
-    return await _call(
-        "get_altcoin_season_index",
-        auth,
-        workflows.get_altcoin_season_index(
-            override_cmc_key=auth.byok,
-            quote_currency=quote_currency,
-        ),
-        background,
-    )
-
-
 @router.post(
     "/sector-rotation",
     summary="Analyze Sector Rotation & RWA Pulse",
@@ -268,7 +242,7 @@ async def historical(
     symbol: str = Path(
         min_length=1,
         max_length=20,
-        pattern=r"^[A-Za-z0-9]{1,20}$",
+        pattern=SYMBOL_PATH_PATTERN,
         description="Asset ticker symbol (e.g. SOL)",
         examples=["SOL"],
     ),
@@ -303,7 +277,7 @@ async def derivatives(
     symbol: str = Path(
         min_length=1,
         max_length=20,
-        pattern=r"^[A-Za-z0-9]{1,20}$",
+        pattern=SYMBOL_PATH_PATTERN,
         description="Asset ticker symbol (e.g. BTC)",
         examples=["BTC"],
     ),

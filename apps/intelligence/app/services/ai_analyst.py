@@ -919,24 +919,6 @@ _TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "get_altcoin_season_index",
-            "description": (
-                "Compute the 90-day altcoin season index: share of the 50 largest eligible "
-                "alts whose percent_change_90d beat Bitcoin. Excludes stablecoins, wrapped "
-                "assets, tokenized equities, and leveraged tokens. "
-                ">=75 altcoin season, <=25 bitcoin season."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "quote_currency": {"type": "string", "default": "USD"},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "analyze_market_regime",
             "description": (
                 "Classify deterministic macro regime (RISK_ON_ALTSEASON, BTC_LED_EXPANSION, "
@@ -1385,10 +1367,6 @@ class AIAnalystService:
             )
         if name == "analyze_market_regime":
             return await workflows.analyze_market_regime(
-                quote_currency=quote, override_cmc_key=byok_cmc_key
-            )
-        if name == "get_altcoin_season_index":
-            return await workflows.get_altcoin_season_index(
                 quote_currency=quote, override_cmc_key=byok_cmc_key
             )
         if name == "analyze_asset":

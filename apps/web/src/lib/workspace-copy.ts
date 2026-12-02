@@ -26,16 +26,17 @@ const COPY = {
     limitations: "A missing value stays blank. Cached and fallback results are labeled and are not a live tick.",
     sessionFailed: "Unable to verify your login session right now. Please refresh the page or try again.",
     overviewBody: "Live market summary, account status, and recent saved responses.",
-    marketBody: "Live crypto market cap, dominance, sentiment, market regime, and the 90-day altcoin season index.",
+    marketBody: "Live crypto market cap, dominance, sentiment, and market regime.",
     assetsBody: "Compare coin prices, liquidity, momentum, and fundamentals.",
-    moversBody: "Find trending coins with strong liquidity while filtering extreme 24h spikes.",
+    moversBody: "Rank liquid names from the top listings by past returns, relative strength, or turnover. The rank is a screen, not a trade entry.",
     anomaliesBody: "Spot unusual volume spikes, price moves, and BTC divergences.",
     sectorsBody: "Compare performance across DeFi, AI, L1, L2, Gaming, RWA, and Memes.",
     derivativesBody:
       "Check sampled perp-pair open interest, funding rates, and spot-stress proxies (venue aggregates are market-wide context).",
-    historicalBody: "Review daily closing prices, volatility, beta, and max drawdown.",
+    historicalBody:
+      "Review cumulative return, annualized volatility, beta, correlation, and max drawdown from daily closes.",
     mcpNote:
-      "These pages call the 11 core REST tools. The MCP server exposes 15 tools (11 core, get_capabilities, and 3 read-only Hidden Gem Discovery tools). This page does not prove the public MCP host is reachable.",
+      "These pages call the 10 core REST tools. The MCP server exposes 14 tools (10 core, get_capabilities, and 3 read-only Hidden Gem Discovery tools). This page does not prove the public MCP host is reachable.",
   },
   id: {
     product: "Intelijen",
@@ -62,16 +63,17 @@ const COPY = {
     limitations: "Nilai yang tidak ada tetap kosong. Hasil cache dan fallback diberi label dan bukan tick langsung.",
     sessionFailed: "Tidak dapat memverifikasi sesi login Anda saat ini. Silakan muat ulang halaman atau coba lagi.",
     overviewBody: "Ringkasan pasar, status akun, dan riwayat respons terbaru.",
-    marketBody: "Ringkasan kapitalisasi pasar kripto, dominasi, sentimen, kondisi pasar, dan indeks musim altcoin 90 hari.",
+    marketBody: "Ringkasan kapitalisasi pasar kripto, dominasi, sentimen, dan kondisi pasar.",
     assetsBody: "Bandingkan harga koin, likuiditas, momentum, dan fundamentalnya.",
-    moversBody: "Temukan koin yang sedang naik dengan likuiditas sehat tanpa mengejar lonjakan ekstrem.",
+    moversBody: "Urutkan koin likuid dari listing teratas menurut imbal hasil yang sudah terjadi, kekuatan relatif, atau turnover. Peringkat ini saringan, bukan sinyal masuk.",
     anomaliesBody: "Deteksi lonjakan volume, pergerakan harga tidak wajar, dan divergensi terhadap BTC.",
     sectorsBody: "Bandingkan performa sektor DeFi, AI, L1, L2, Gaming, RWA, dan Memes.",
     derivativesBody:
       "Lihat open interest pair perp tersampel, funding rate, dan proksi tekanan spot (agregat bursa bersifat konteks pasar menyeluruh).",
-    historicalBody: "Lihat harga penutupan harian, volatilitas, beta, dan penurunan maksimum.",
+    historicalBody:
+      "Tinjau imbal hasil kumulatif, volatilitas tahunan, beta, korelasi, dan penurunan maksimum dari penutupan harian.",
     mcpNote:
-      "Halaman ini memanggil 11 tool REST inti. Server MCP menyediakan 15 tool (11 tool inti, get_capabilities, dan 3 tool Hidden Gem Discovery read-only). Halaman ini tidak membuktikan host MCP publik dapat dihubungi.",
+      "Halaman ini memanggil 10 tool REST inti. Server MCP menyediakan 14 tool (10 tool inti, get_capabilities, dan 3 tool Hidden Gem Discovery read-only). Halaman ini tidak membuktikan host MCP publik dapat dihubungi.",
   },
 } as const;
 

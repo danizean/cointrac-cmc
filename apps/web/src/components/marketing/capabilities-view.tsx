@@ -15,7 +15,6 @@ const GROUPS: Record<"market" | "risk" | "history", ToolName[]> = {
   market: [
     "get_market_overview",
     "analyze_market_regime",
-    "get_altcoin_season_index",
     "analyze_asset",
     "analyze_sector_rotation",
   ],

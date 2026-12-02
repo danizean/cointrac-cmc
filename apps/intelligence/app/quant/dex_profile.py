@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or value is None:
         return None

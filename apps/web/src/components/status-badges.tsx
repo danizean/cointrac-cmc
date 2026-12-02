@@ -335,10 +335,25 @@ export function MultiHorizonRiskBadge({
 
 export function AnomalyDirectionBadge({
   direction,
+  classification,
 }: {
   direction: AnomalyDirection | null | undefined;
+  classification?: string | null | undefined;
 }) {
   if (!direction) {
+    if (classification) {
+      const upper = classification.toUpperCase();
+      const tone = upper.includes("POSITIVE")
+        ? "border-positive/35 bg-positive-soft text-positive"
+        : upper.includes("NEGATIVE")
+          ? "border-destructive/40 bg-destructive-soft text-destructive"
+          : "border-border bg-muted text-muted-foreground";
+      const label = upper
+        .replace(/^STATISTICAL_/, "")
+        .replace(/_RETURN$/, "")
+        .replaceAll("_", " ");
+      return <span className={`${BASE} ${tone}`}>{label}</span>;
+    }
     return (
       <span className={`${BASE} border-border bg-muted text-muted-foreground`}>
         —

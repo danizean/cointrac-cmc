@@ -10,11 +10,11 @@ from app.adapters.cmc_client import (
     CMCEndpointUnavailableError,
     SupabaseSnapshotStore,
 )
-from app.services.budget import BudgetController, MemoryBudgetStore
 from app.adapters.normalizer import resolve_symbols_to_ids
+from app.services.budget import BudgetController, MemoryBudgetStore
 
 BASE = "https://pro-api.coinmarketcap.com"
-QUOTES = "/v2/cryptocurrency/quotes/latest"
+QUOTES = "/v3/cryptocurrency/quotes/latest"
 OHLCV = "/v2/cryptocurrency/ohlcv/historical"
 NOW = datetime(2026, 11, 22, 15, 0, tzinfo=UTC)
 

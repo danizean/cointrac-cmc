@@ -24,7 +24,7 @@ const QUICK_COINS: ReadonlyArray<{ symbol: string; cmcId: number }> = [
   { symbol: "NEAR", cmcId: 6535 },
   { symbol: "UNI", cmcId: 7083 },
 ];
-const QUICK_DAYS = [7, 30, 90, 180] as const;
+const QUICK_DAYS = [7, 30, 60, 90] as const;
 
 interface HistoricalCachedPayload {
   symbol: string;
@@ -67,7 +67,8 @@ export function HistoricalDesk() {
 
   const symbol = symbolOverride ?? cached?.value.symbol ?? "SOL";
   const quote = quoteOverride ?? cached?.value.quote ?? "USD";
-  const days = daysOverride ?? cached?.value.days ?? 30;
+  const rawDays = daysOverride ?? cached?.value.days ?? 30;
+  const days = Number.isInteger(rawDays) && rawDays >= 5 && rawDays <= 90 ? rawDays : 30;
   const envelopes = liveEnvelopes ?? cached?.value.envelopes ?? [];
   const cachedAt = liveCachedAt ?? cached?.cachedAt ?? null;
 

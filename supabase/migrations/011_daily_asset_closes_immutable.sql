@@ -1,4 +1,5 @@
--- Proposal migration. DO NOT APPLY without owner approval.
+-- Applied on the CoinTrac CMC database on 2026-12-02 after owner approval.
+-- Re-running only replaces the immutability guard. DO NOT APPLY to a different Supabase project.
 -- Depends on 009_daily_asset_closes.sql. Does not create the table.
 --
 -- The first stored observation for (cmc_id, utc_date) is immutable.

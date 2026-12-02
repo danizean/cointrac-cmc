@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from app.adapters.cache import parse_timestamp
 from app.adapters.normalizer import as_float
-from app.quant.hidden_gems import OhlcvBar
+from app.quant.hidden_gems import OhlcvBar, candidate_list_sort_key
 
 ExplanationFn = Callable[[dict[str, object], list[dict[str, object]]], dict[str, object]]
 
@@ -502,15 +502,7 @@ class MemoryHiddenGemStore:
             if min_score is not None and (score is None or score < min_score):
                 continue
             rows.append(self._enrich_candidate_summary(row))
-        rows.sort(
-            key=lambda r: (
-                r.get("adjusted_score") is not None,
-                as_float(r.get("adjusted_score")) or -1.0,
-                str(r.get("created_at") or ""),
-                str(r.get("id") or ""),
-            ),
-            reverse=True,
-        )
+        rows.sort(key=candidate_list_sort_key)
         return rows[offset : offset + limit]
 
     async def get_candidate_detail(
@@ -1165,14 +1157,10 @@ class SupabaseHiddenGemStore:
                 q = q.eq("scan_run_id", run_id)
             if min_score is not None:
                 q = q.gte("adjusted_score", min_score)
-            ordered = q.order("adjusted_score", desc=True, nullsfirst=False).order(
-                "created_at", desc=True
-            )
-            if offset > 0:
-                resp = ordered.range(offset, offset + limit - 1).execute()
-            else:
-                resp = ordered.limit(limit).execute()
-            return [self._flatten_candidate(dict(r)) for r in (resp.data or [])]
+            resp = q.limit(max(1000, offset + limit)).execute()
+            rows = [self._flatten_candidate(dict(r)) for r in (resp.data or [])]
+            rows.sort(key=candidate_list_sort_key)
+            return rows[offset : offset + limit]
 
         return await asyncio.to_thread(read)
 

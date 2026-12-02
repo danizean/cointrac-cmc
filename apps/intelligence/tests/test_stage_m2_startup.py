@@ -178,7 +178,7 @@ async def test_deep_scan_downgrades_unless_startup_and_normal(
     original = deps.gateway.fetch
 
     async def _fetch(endpoint: str, params: dict[str, object], *args: object, **kwargs: object):
-        if endpoint == "/v1/cryptocurrency/listings/latest":
+        if endpoint == "/v3/cryptocurrency/listings/latest":
             calls.append(dict(params))
             page = [
                 {"id": index, "symbol": f"C{index}", "quote": {"USD": {}}} for index in range(200)

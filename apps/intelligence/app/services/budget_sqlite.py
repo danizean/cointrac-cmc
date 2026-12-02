@@ -349,7 +349,7 @@ class SqliteBudgetStore:
         rows = [
             (
                 f"seed:{index}",
-                "/v1/cryptocurrency/listings/latest",
+                "/v3/cryptocurrency/listings/latest",
                 credit_cost,
                 "known",
                 credit_cost,

@@ -32,8 +32,8 @@ const MOVER_PRESETS: MoverPreset[] = [
     id: "anti-chase",
     labelEn: "Anti-Chase Mid Cap",
     labelId: "Mid Cap Anti-FOMO",
-    hintEn: "$250M+ cap · $15M+ vol · ≤18% 24h",
-    hintId: "Kapitalisasi $250M+ · Vol $15M+ · ≤18% 24j",
+    hintEn: "$250M+ cap · $15M+ vol · ≤18% 24h · drops extended rallies",
+    hintId: "Kap $250M+ · Vol $15M+ · ≤18% 24j · buang reli yang sudah jauh",
     minCap: "250000000",
     minVol: "15000000",
     maxGain: "18",
@@ -58,8 +58,8 @@ const MOVER_PRESETS: MoverPreset[] = [
     id: "btc-strength",
     labelEn: "Outperforming BTC",
     labelId: "Unggul dari BTC",
-    hintEn: "$500M+ cap · $30M+ vol · vs BTC 7d",
-    hintId: "Kapitalisasi $500M+ · Vol $30M+ · vs BTC 7h",
+    hintEn: "$500M+ cap · $30M+ vol · ranked by 7d spread vs BTC",
+    hintId: "Kap $500M+ · Vol $30M+ · urut selisih 7 hari vs BTC",
     minCap: "500000000",
     minVol: "30000000",
     maxGain: "20",
@@ -68,11 +68,11 @@ const MOVER_PRESETS: MoverPreset[] = [
     limit: "15",
   },
   {
-    id: "early-breakout",
-    labelEn: "Early Breakout",
-    labelId: "Breakout Awal",
-    hintEn: "$100M+ cap · $10M+ vol · ≤25% 24h",
-    hintId: "Kapitalisasi $100M+ · Vol $10M+ · ≤25% 24j",
+    id: "high-turnover",
+    labelEn: "High Turnover",
+    labelId: "Turnover Tinggi",
+    hintEn: "Top 200 · $100M+ cap · sorted by volume ÷ cap, not a price breakout",
+    hintId: "Top 200 · Kap $100M+ · urut volume ÷ kap, bukan breakout harga",
     minCap: "100000000",
     minVol: "10000000",
     maxGain: "25",
@@ -212,7 +212,6 @@ export function MoversDesk() {
       const nextMaxGain = overrides?.maxGain ?? maxGain;
       const nextRankBy = overrides?.rankBy ?? rankBy;
       const nextPreset = overrides?.activePreset ?? activePreset;
-
       const result = await runIntelligenceTool("scan_market_movers", {
         quote_currency: nextQuote,
         min_market_cap_usd: optionalNumber(nextMinCap),
@@ -221,6 +220,7 @@ export function MoversDesk() {
         rank_by: nextRankBy,
         limit: parsedLimit,
         universe_size: parsedUniverse,
+        exclude_chase_profiles: nextPreset === "anti-chase",
       });
       if (!mountedRef.current || requestSeqRef.current !== reqSeq) return;
       setRunning(false);
@@ -327,7 +327,7 @@ export function MoversDesk() {
 
   const sortOptions: { value: RankBy; labelEn: string; labelId: string }[] = [
     { value: "composite_momentum_score", labelEn: "Momentum Score", labelId: "Skor Momentum" },
-    { value: "rs_vs_btc_7d", labelEn: "vs BTC (7d)", labelId: "vs BTC (7h)" },
+    { value: "rs_vs_btc_7d", labelEn: "vs BTC (7d)", labelId: "vs BTC (7 hari)" },
     { value: "volume_to_mcap", labelEn: "Vol / Cap Ratio", labelId: "Rasio Vol / Cap" },
   ];
 
@@ -438,6 +438,14 @@ export function MoversDesk() {
               : `Scanning top ${universe} coins · Max ${limit} results`}
           </span>
         </div>
+
+        {quote.trim().toUpperCase() !== "USD" ? (
+          <p className="font-mono text-[11px] leading-relaxed text-warning">
+            {locale === "id"
+              ? "Batas kapitalisasi dan volume diterapkan dalam mata uang kutipan ini, tanpa konversi ke dolar. Angka $ pada strategi hanya berarti dolar saat kutipan USD."
+              : "Cap and volume floors are applied in this quote currency, with no conversion to dollars. The $ figures on a strategy mean dollars only while the quote is USD."}
+          </p>
+        ) : null}
 
         {showFilters ? (
           <form
@@ -551,8 +559,8 @@ export function MoversDesk() {
         emptyTitle={locale === "id" ? "Siap memindai penggerak pasar" : "Ready to scan market movers"}
         emptyDescription={
           locale === "id"
-            ? "Pilih strategi di atas untuk menemukan koin dengan momentum kuat tanpa mengejar lonjakan ekstrem."
-            : "Pick a strategy above to find coins with healthy momentum and liquidity."
+            ? "Pilih strategi di atas. Daftar ini menyaring listing teratas menurut imbal hasil yang sudah terjadi, bukan sinyal masuk."
+            : "Pick a strategy above. The list filters top listings by past returns and liquidity. It is not an entry signal."
         }
         emptyAction={
           <Button variant="primary" size="md" onClick={() => void run()} className="ct-btn-glow">

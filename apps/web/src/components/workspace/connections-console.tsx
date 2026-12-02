@@ -220,7 +220,9 @@ export function ConnectionsConsole() {
     if (!initializedRef.current) {
       initializedRef.current = true;
       if (deskCacheFresh(CONNECTIONS_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
-        setInitialFetchDone(true);
+        void Promise.resolve().then(() => {
+          if (mountedRef.current) setInitialFetchDone(true);
+        });
       } else {
         void Promise.resolve().then(() => void loadAll(false));
       }

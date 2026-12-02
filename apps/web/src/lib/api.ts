@@ -124,11 +124,6 @@ export function buildToolRequest(
         method: "GET",
         path: `/v1/intelligence/market-regime?quote_currency=${encodeURIComponent(quote)}`,
       };
-    case "get_altcoin_season_index":
-      return {
-        method: "GET",
-        path: `/v1/intelligence/altcoin-season?quote_currency=${encodeURIComponent(quote)}`,
-      };
     case "scan_market_movers":
       return {
         method: "POST",

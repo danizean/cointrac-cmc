@@ -113,7 +113,7 @@ class AggregateOnlyClient:
 def _reserve_kwargs(key: str, *, budget: int = 10_000, caller: str = "user") -> dict[str, object]:
     return {
         "idempotency_key": key,
-        "endpoint": "/v1/cryptocurrency/listings/latest",
+        "endpoint": "/v3/cryptocurrency/listings/latest",
         "reservation_credits": 1,
         "monthly_budget": budget,
         "priority": "standard",
@@ -204,7 +204,7 @@ async def test_database_failure_fails_closed_without_reporting_zero() -> None:
         now=lambda: NOW,
     )
     snap = await budget.snapshot()
-    decision = await budget.reserve_upstream(endpoint="/v1/cryptocurrency/listings/latest")
+    decision = await budget.reserve_upstream(endpoint="/v3/cryptocurrency/listings/latest")
     assert snap.ledger_status == "unavailable"
     assert snap.state == "CUTOFF"
     assert snap.credits_used_this_month is None
@@ -221,7 +221,7 @@ async def test_retry_reconciles_each_attempt_and_unknown_is_not_zero() -> None:
         store=store,
         now=lambda: NOW,
     )
-    url = f"{BASE}/v1/cryptocurrency/listings/latest"
+    url = f"{BASE}/v3/cryptocurrency/listings/latest"
 
     async def _sleep(_seconds: float) -> None:
         return None
@@ -243,7 +243,7 @@ async def test_retry_reconciles_each_attempt_and_unknown_is_not_zero() -> None:
             now=lambda: NOW,
         ) as client:
             _payload, meta = await client.fetch(
-                "/v1/cryptocurrency/listings/latest",
+                "/v3/cryptocurrency/listings/latest",
                 {"start": 1, "limit": 200, "convert": "USD"},
             )
     assert route.call_count == 2
@@ -412,7 +412,7 @@ async def test_failed_warmer_attempt_is_not_recorded_as_success() -> None:
 @pytest.mark.asyncio
 async def test_daily_close_keeps_the_first_utc_observation_and_accepts_late_data() -> None:
     params = {"start": 1, "limit": 200, "convert": "USD"}
-    endpoint = "/v1/cryptocurrency/listings/latest"
+    endpoint = "/v3/cryptocurrency/listings/latest"
     early = NOW - timedelta(minutes=30)
     late_source = datetime(2026, 11, 23, 23, 50, tzinfo=UTC)
     late_retrieved = datetime(2026, 11, 24, 0, 10, tzinfo=UTC)

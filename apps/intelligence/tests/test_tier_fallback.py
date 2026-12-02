@@ -220,10 +220,20 @@ def _mock_basic_routes(router: respx.MockRouter) -> dict[str, respx.Route]:
         "fear": router.get(f"{BASE}/v3/fear-and-greed/latest").mock(
             return_value=httpx.Response(200, json=_fear_payload())
         ),
-        "listings": router.get(f"{BASE}/v1/cryptocurrency/listings/latest").mock(
+        "listings": router.get(f"{BASE}/v3/cryptocurrency/listings/latest").mock(
             return_value=httpx.Response(200, json=_listings_payload())
         ),
-        "quotes": router.get(f"{BASE}/v2/cryptocurrency/quotes/latest").mock(
+        "global_hist": router.get(f"{BASE}/v1/global-metrics/quotes/historical").mock(
+            return_value=httpx.Response(
+                200, json={"data": {"quotes": []}, "status": {"error_code": 0, "credit_count": 1}}
+            )
+        ),
+        "fear_hist": router.get(f"{BASE}/v3/fear-and-greed/historical").mock(
+            return_value=httpx.Response(
+                200, json={"data": [], "status": {"error_code": 0, "credit_count": 1}}
+            )
+        ),
+        "quotes": router.get(f"{BASE}/v3/cryptocurrency/quotes/latest").mock(
             return_value=httpx.Response(200, json=_quotes_payload())
         ),
         "info": router.get(f"{BASE}/v2/cryptocurrency/info").mock(
@@ -312,6 +322,8 @@ async def test_all_10_workflows_survive_simulated_basic_tier_revert(
         # Confirmed Startup-only routes must NEVER be hit over HTTP.
         assert routes["ohlcv"].call_count >= 1
         assert routes["perf"].call_count >= 1
+        assert routes["global_hist"].call_count >= 1
+        assert routes["fear_hist"].call_count >= 1
         assert routes["derivs"].call_count == 0
 
         # Basic-tier workflows stay LIVE / CACHED with OK status

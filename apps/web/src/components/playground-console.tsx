@@ -105,7 +105,6 @@ const TOOL_SCHEMA_TAG: Record<
 > = {
   get_market_overview: { badge: "OK", toneClass: "text-positive border-positive/30 bg-positive/10" },
   analyze_market_regime: { badge: "OK", toneClass: "text-positive border-positive/30 bg-positive/10" },
-  get_altcoin_season_index: { badge: "OK", toneClass: "text-positive border-positive/30 bg-positive/10" },
   scan_market_movers: { badge: "OK", toneClass: "text-positive border-positive/30 bg-positive/10" },
   compare_assets: { badge: "OK / PARTIAL", toneClass: "text-link border-primary/30 bg-primary/10" },
   analyze_asset: { badge: "PARTIAL", toneClass: "text-accent border-accent/35 bg-accent/10" },
@@ -321,7 +320,6 @@ export function PlaygroundConsole({
     switch (tool) {
       case "get_market_overview":
       case "analyze_market_regime":
-      case "get_altcoin_season_index":
         return base;
       case "scan_market_movers":
         return {
@@ -624,8 +622,8 @@ export function PlaygroundConsole({
                 : "Pick Tool or Preset",
             desc:
               locale === "id"
-                ? "Jelajahi 11 intelligence tools & 4 skenario preset terkurasi."
-                : "Browse 11 intelligence tools across macro, screening & risk.",
+                ? "Jelajahi 10 intelligence tools & 4 skenario preset terkurasi."
+                : "Browse 10 intelligence tools across macro, screening & risk.",
           },
           {
             step: "02",

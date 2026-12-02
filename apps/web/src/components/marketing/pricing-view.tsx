@@ -8,6 +8,7 @@ import { PRICING_COPY } from "@/lib/pricing-copy";
 export function PricingView() {
   const { locale } = useAppPreferences();
   const copy = PRICING_COPY[locale];
+  const visiblePlans = copy.plans.filter((plan) => !plan.checkout);
 
   return (
     <main id="content" className="relative overflow-x-clip">
@@ -43,8 +44,12 @@ export function PricingView() {
           <h2 id="pricing-plans-heading" className="sr-only">
             {copy.plansHeading}
           </h2>
-          <div className="grid gap-5 lg:grid-cols-3">
-            {copy.plans.map((plan) => (
+          <div
+            className={`grid gap-5 ${
+              visiblePlans.length <= 2 ? "mx-auto max-w-4xl md:grid-cols-2" : "md:grid-cols-2 xl:grid-cols-4"
+            }`}
+          >
+            {visiblePlans.map((plan) => (
               <article
                 key={plan.id}
                 className={`flex flex-col justify-between rounded-[18px] p-5 sm:p-6 ${
@@ -69,7 +74,9 @@ export function PricingView() {
                     <span className="font-mono text-3xl font-bold tracking-tight text-foreground">
                       {plan.price}
                     </span>
-                    <span className="text-xs text-muted-foreground">{plan.period}</span>
+                    {plan.period ? (
+                      <span className="text-xs text-muted-foreground">{plan.period}</span>
+                    ) : null}
                   </div>
 
                   <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
@@ -91,22 +98,12 @@ export function PricingView() {
 
                 <div className="mt-7 pt-2">
                   {plan.comingSoon ? (
-                    plan.ctaHref.startsWith("mailto:") ? (
-                      <a
-                        href={plan.ctaHref}
-                        className="tg-btn tg-btn-secondary flex min-h-11 w-full items-center justify-center gap-2 text-xs"
-                      >
-                        <span>{plan.ctaLabel}</span>
-                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span
-                        aria-disabled="true"
-                        className="inline-flex min-h-11 w-full items-center justify-center rounded-[11px] border border-border bg-muted/60 px-4 text-xs font-semibold text-muted-foreground"
-                      >
-                        {plan.ctaLabel}
-                      </span>
-                    )
+                    <span
+                      aria-disabled="true"
+                      className="inline-flex min-h-11 w-full items-center justify-center rounded-[11px] border border-border bg-muted/60 px-4 text-xs font-semibold text-muted-foreground"
+                    >
+                      {plan.ctaLabel}
+                    </span>
                   ) : (
                     <Link
                       href={plan.ctaHref}

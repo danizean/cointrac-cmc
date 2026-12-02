@@ -46,6 +46,8 @@ class CallRecord:
     meta: FetchMeta | None = None
     error: str | None = None
     error_category: str | None = None
+    # False when capability metadata blocked the call before any network request.
+    network_dispatched: bool = True
 
 
 @dataclass
@@ -57,6 +59,8 @@ class CallSummary:
     source_timestamps: dict[str, datetime]
     retrieved_at: datetime
     endpoints: list[str] = field(default_factory=list)
+    endpoints_skipped: list[str] = field(default_factory=list)
+    data_source_endpoints: list[str] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
 
 
@@ -160,13 +164,15 @@ def summarize_calls(records: list[CallRecord], now: datetime) -> CallSummary:
     if not metas:
         error_records = [record for record in records if record.error]
         all_plan_skipped = bool(error_records) and all(
-            record.error_category == "tier_restricted" for record in error_records
+            record.error_category == "tier_restricted" and not record.network_dispatched
+            for record in error_records
         )
         fallback_note = (
             "No request was sent to CoinMarketCap (blocked by recorded capability metadata)."
             if all_plan_skipped
             else "No CoinMarketCap payload was available."
         )
+        called, skipped, sources = _partition_endpoints(records)
         return CallSummary(
             data_mode="UNAVAILABLE",
             freshness="STALE",
@@ -174,7 +180,9 @@ def summarize_calls(records: list[CallRecord], now: datetime) -> CallSummary:
             cache_hit=False,
             source_timestamps={},
             retrieved_at=now,
-            endpoints=_endpoints(records),
+            endpoints=called,
+            endpoints_skipped=skipped,
+            data_source_endpoints=sources,
             limitations=dedupe_limitations([*limitations, fallback_note]),
         )
     modes = {meta.data_mode for meta in metas}
@@ -189,6 +197,12 @@ def summarize_calls(records: list[CallRecord], now: datetime) -> CallSummary:
         data_mode = "LIVE"
     elif modes == {"CACHED"}:
         data_mode = "CACHED"
+    elif "LIVE" in modes:
+        data_mode = "LIVE"
+        limitations.append(
+            "Mixed data sources: some upstream endpoints were served from cache "
+            "while others were fetched live; inspect source_timestamps per endpoint."
+        )
     else:
         data_mode = "CACHED"
         limitations.append(
@@ -210,14 +224,17 @@ def summarize_calls(records: list[CallRecord], now: datetime) -> CallSummary:
         for record in records
         if record.meta is not None and record.meta.retrieved_at is not None
     ]
+    called, skipped, sources = _partition_endpoints(records)
     return CallSummary(
         data_mode=data_mode,
         freshness=freshness,
         credit_cost=sum(meta.credit_cost for meta in metas),
-        cache_hit=all(meta.cache_hit for meta in metas),
+        cache_hit=all(meta.cache_hit for meta in metas) if metas else False,
         source_timestamps=stamps,
         retrieved_at=max(retrieved) if retrieved else now,
-        endpoints=_endpoints(records),
+        endpoints=called,
+        endpoints_skipped=skipped,
+        data_source_endpoints=sources,
         limitations=dedupe_limitations(limitations),
     )
 
@@ -250,12 +267,39 @@ def sanitize(value: object) -> object:
     return value
 
 
-def _endpoints(records: list[CallRecord]) -> list[str]:
-    seen: list[str] = []
+def _partition_endpoints(
+    records: list[CallRecord],
+) -> tuple[list[str], list[str], list[str]]:
+    """Split collector records into network calls, pre-network skips, and data sources.
+
+    ``called`` is only a request that left this process (cache hits are not calls).
+    ``skipped`` is an endpoint blocked by recorded capability metadata before the network.
+    ``sources`` is every endpoint whose payload was actually used, including cache.
+    """
+    called: list[str] = []
+    skipped: list[str] = []
+    sources: list[str] = []
     for record in records:
-        if record.endpoint not in seen:
-            seen.append(record.endpoint)
-    return seen
+        if not record.network_dispatched:
+            if record.endpoint not in skipped:
+                skipped.append(record.endpoint)
+            continue
+        if record.meta is None:
+            if record.error and record.endpoint not in called:
+                called.append(record.endpoint)
+            continue
+        if record.endpoint not in sources:
+            sources.append(record.endpoint)
+        if record.meta.cache_hit:
+            continue
+        if record.endpoint not in called:
+            called.append(record.endpoint)
+    return called, skipped, sources
+
+
+def _endpoints(records: list[CallRecord]) -> list[str]:
+    called, _skipped, _sources = _partition_endpoints(records)
+    return called
 
 
 def _shrink(payload: dict[str, object]) -> dict[str, object]:

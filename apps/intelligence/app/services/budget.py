@@ -40,7 +40,7 @@ DEFAULT_ATTEMPT_RESERVATION = 1
 
 CORE_WARMER_ENDPOINTS: frozenset[str] = frozenset(
     {
-        "/v1/cryptocurrency/listings/latest",
+        "/v3/cryptocurrency/listings/latest",
         "/v1/global-metrics/quotes/latest",
         "/v3/fear-and-greed/latest",
         "/v1/cryptocurrency/map",

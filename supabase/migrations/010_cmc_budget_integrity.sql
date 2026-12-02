@@ -1,6 +1,7 @@
--- Proposal migration. DO NOT APPLY without owner approval.
+-- Applied on the CoinTrac CMC database on 2026-12-02 after owner approval.
 -- Depends on 008_cmc_usage_budget.sql when that table already exists.
--- Safe to apply on a database that does not have cmc_usage yet.
+-- Idempotent: creates cmc_usage when missing and replaces the reservation
+-- functions when they already exist. DO NOT APPLY to a different Supabase project.
 --
 -- Purpose:
 --   Aggregate the server-key ledger with SUM and COUNT inside Postgres.
@@ -294,7 +295,7 @@ BEGIN
     ELSIF v_state = 'EMERGENCY' AND NOT (
         p_priority = 'core_warmer'
         AND p_endpoint IN (
-            '/v1/cryptocurrency/listings/latest',
+            '/v3/cryptocurrency/listings/latest',
             '/v1/global-metrics/quotes/latest',
             '/v3/fear-and-greed/latest',
             '/v1/cryptocurrency/map'
@@ -308,7 +309,14 @@ BEGIN
             '/v1/cryptocurrency/categories',
             '/v1/cryptocurrency/category',
             '/v2/cryptocurrency/ohlcv/historical',
+            '/v5/cryptocurrency/ohlcv/historical',
+            '/v1/k-line/points',
+            '/v1/k-line/candles',
+            '/v1/dex/security/detail',
+            '/v1/dex/token/pools',
+            '/v4/dex/spot-pairs/latest',
             '/v2/cryptocurrency/price-performance-stats/latest',
+            '/v2/cryptocurrency/market-pairs/latest',
             '/v5/cryptocurrency/derivatives/market-pairs/list/latest',
             '/v5/derivatives/liquidations/quotes/latest',
             '/v5/exchange/derivatives/list',

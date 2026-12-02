@@ -47,13 +47,16 @@ from app.quant.hidden_gems import (
     TradingHorizon,
     build_benchmark_distribution,
     build_deterministic_explanation,
+    candidate_list_sort_key,
     compute_historical_indicators,
     derive_dimension_scores,
     derive_return_4h,
     evaluate_hard_gates,
     geometric_rs,
+    normalize_score_version,
     score_candidate,
 )
+from app.quant.metrics import arithmetic_rs_from_geometric
 from app.schemas.envelope import (
     AgentAction,
     DataMode,
@@ -106,8 +109,8 @@ from app.services.tier_detection import TierDetector, get_tier_detector
 
 logger = logging.getLogger("cointrac.hidden_gems")
 
-LISTINGS_ENDPOINT = "/v1/cryptocurrency/listings/latest"
-QUOTES_ENDPOINT = "/v2/cryptocurrency/quotes/latest"
+LISTINGS_ENDPOINT = "/v3/cryptocurrency/listings/latest"
+QUOTES_ENDPOINT = "/v3/cryptocurrency/quotes/latest"
 INFO_ENDPOINT = "/v2/cryptocurrency/info"
 # Id-based cryptocurrency candles. K-line candles (/v1/k-line/candles) are also
 # on Basic, but they take a DEX platform and token address rather than a CMC id.
@@ -489,7 +492,9 @@ class HiddenGemService:
             eval_profile = "BASIC_CAPABILITY_PROFILE"
 
         universe_limit = self._recommended_limit(req, config, effective_tier, snap.state)
-        est_credits = 0 if snap.state == "CUTOFF" else (12 if effective_tier == "BASIC" else 40)
+        # Measured Hidden Gem scans cost 191 credits via the API and 195 via the UI.
+        # The old 12/40 guesses are not a price and are not a budget reservation.
+        est_credits = 0 if snap.state == "CUTOFF" else 190
         now = self.deps.now()
         run_row = {
             "user_id": user_id,
@@ -2072,7 +2077,7 @@ class HiddenGemService:
             return run_id
         scans = await self.store.list_scans(user_id, limit=50)
         for scan in scans:
-            if str(scan.get("status") or "").upper() == "COMPLETED" and scan.get("id"):
+            if str(scan.get("status") or "").upper() in {"COMPLETED", "PARTIAL"} and scan.get("id"):
                 return str(scan["id"])
         return None
 
@@ -2084,25 +2089,14 @@ class HiddenGemService:
             asset_key = str(
                 row.get("canonical_provider_id") or row.get("asset_id") or row.get("id")
             )
-            score = as_float(row.get("adjusted_score"))
-            score_val = score if score is not None else float("-inf")
             existing = best_by_asset.get(asset_key)
             if existing is None:
                 best_by_asset[asset_key] = row
                 ordered_keys.append(asset_key)
-            else:
-                existing_score = as_float(existing.get("adjusted_score"))
-                existing_val = existing_score if existing_score is not None else float("-inf")
-                if score_val > existing_val:
-                    best_by_asset[asset_key] = row
+            elif candidate_list_sort_key(row) < candidate_list_sort_key(existing):
+                best_by_asset[asset_key] = row
         deduped = [best_by_asset[k] for k in ordered_keys]
-        deduped.sort(
-            key=lambda r: (
-                as_float(r.get("adjusted_score")) is not None,
-                as_float(r.get("adjusted_score")) or float("-inf"),
-            ),
-            reverse=True,
-        )
+        deduped.sort(key=candidate_list_sort_key)
         return deduped
 
     async def list_candidates(
@@ -2136,7 +2130,7 @@ class HiddenGemService:
                 classification=classification,
                 eligibility=eligibility,
                 run_id=effective_run_id,
-                limit=max(200, offset + limit + 50),
+                limit=max(1000, (offset + limit) * 4 + 50),
                 offset=0,
             )
             deduped = self._deduplicate_candidate_rows(raw_rows)
@@ -2383,7 +2377,8 @@ class HiddenGemService:
             row_track = str(row.get("discovery_track") or "EARLY")
             if track and row_track != track:
                 continue
-            if score_version and version != score_version:
+            requested_version = normalize_score_version(score_version)
+            if requested_version and version != requested_version:
                 continue
             key = (
                 version,
@@ -2416,6 +2411,11 @@ class HiddenGemService:
                 )
                 if val is not None
             ]
+            mature_30d = [
+                i
+                for i in items
+                if i.get("ret_30d") is not None or i.get("return_30d") is not None
+            ]
             mae_vals = [
                 val
                 for val in (
@@ -2424,7 +2424,7 @@ class HiddenGemService:
                         if i.get("mae_30d") is not None
                         else i.get("max_adverse_excursion_30d")
                     )
-                    for i in items
+                    for i in mature_30d
                 )
                 if val is not None
             ]
@@ -2447,6 +2447,7 @@ class HiddenGemService:
                     positive_7d_rate=pos_rate,
                     avg_rel_btc_7d=avg_rel,
                     mean_mae_30d=mean_mae,
+                    matured_30d_count=len(mature_30d),
                 )
             )
         return out
@@ -2473,7 +2474,7 @@ class HiddenGemService:
                 classification=params.classification,
                 eligibility=params.eligibility,
                 run_id=effective_run_id,
-                limit=max(200, params.offset + params.limit + 50),
+                limit=max(1000, (params.offset + params.limit) * 4 + 50),
                 offset=0,
             )
             deduped = self._deduplicate_candidate_rows(raw_rows)
@@ -2532,7 +2533,13 @@ class HiddenGemService:
             "Reads persisted Hidden Gem scan candidates for this account; "
             "does not trigger a live CoinMarketCap scan.",
             "Liquidity confidence uses volume/market-cap PROXY metrics rather than live "
-            "order-book depth; rs_btc_7d uses geometric excess return ((1+r_asset)/(1+r_btc)-1).",
+            "order-book depth. rs_btc_7d and rs_btc_7d_geometric_pct are the geometric "
+            "excess return ((1+r_asset)/(1+r_btc)-1). rs_btc_7d_arithmetic_pp is the "
+            "arithmetic spread r_asset - r_btc, the same definition as scan_market_movers.",
+            "component base_weight is a percent of the score (sums to about 100). "
+            "effective_weight is the renormalized fraction of valid components (sums to about 1).",
+            "Default order is ELIGIBLE, then WATCH, then INSUFFICIENT_DATA, then REJECTED, "
+            "and adjusted_score descending inside each status.",
         ]
         missing_any = any(c.missing_components for c in items)
         if not items:
@@ -2639,14 +2646,39 @@ class HiddenGemService:
                 evidence_writer=evidence_writer,
             )
 
+        candidate_ts = parse_timestamp(
+            detail.candidate.source_timestamp or detail.candidate.created_at
+        )
         timestamps = [
             ts
             for ts in (
-                parse_timestamp(detail.candidate.source_timestamp or detail.candidate.created_at),
+                candidate_ts,
                 *(parse_timestamp(e.source_timestamp) for e in detail.evidence),
             )
             if ts is not None
         ]
+        detail_warnings: list[str] = []
+        detail_freshness: Freshness | None = None
+        if candidate_ts is not None:
+            ref = (
+                candidate_ts
+                if candidate_ts.tzinfo is not None
+                else candidate_ts.replace(tzinfo=UTC)
+            )
+            current = self.deps.now()
+            now_ref = current if current.tzinfo is not None else current.replace(tzinfo=UTC)
+            age_hours = max(0.0, (now_ref - ref).total_seconds()) / 3600.0
+            if age_hours > DEFAULT_HIDDEN_GEM_STALE_HOURS:
+                detail_warnings.append("STALE_PERSISTED_SNAPSHOT")
+                detail_freshness = Freshness.STALE
+                limitations_age = (
+                    f"Persisted Hidden Gem snapshot is {age_hours:.2f}h old "
+                    f"(exceeds {DEFAULT_HIDDEN_GEM_STALE_HOURS:.1f}h freshness SLA)."
+                )
+            else:
+                limitations_age = None
+        else:
+            limitations_age = None
         cmc_ids = _extract_cmc_ids([detail.candidate.canonical_provider_id])
         limitations = [
             "Reads persisted candidate scoring, evidence, and outcome records without calling "
@@ -2660,8 +2692,16 @@ class HiddenGemService:
             )
         if detail.outcome_checkpoint is None:
             limitations.append("No forward outcome checkpoint is recorded for this candidate yet.")
+        if limitations_age:
+            limitations.append(limitations_age)
+        limitations.append(
+            "component base_weight is a percent of the score (sums to about 100). "
+            "effective_weight is the renormalized fraction of valid components (sums to about 1)."
+        )
         status = (
-            EvidenceStatus.PARTIAL if detail.candidate.missing_components else EvidenceStatus.OK
+            EvidenceStatus.PARTIAL
+            if detail.candidate.missing_components or detail_warnings
+            else EvidenceStatus.OK
         )
         return await self._build_mcp_envelope(
             tool="get_hidden_gem_detail",
@@ -2683,6 +2723,8 @@ class HiddenGemService:
                 )
             ],
             evidence_writer=evidence_writer,
+            warnings=detail_warnings,
+            freshness_override=detail_freshness,
         )
 
     async def get_quality_stats_envelope(
@@ -2702,7 +2744,11 @@ class HiddenGemService:
             cp
             for cp in raw_checkpoints
             if (not params.track or cp.get("discovery_track") == params.track)
-            and (not params.score_version or cp.get("score_version") == params.score_version)
+            and (
+                not params.score_version
+                or str(cp.get("score_version") or "")
+                == (normalize_score_version(params.score_version) or "")
+            )
         ]
         timestamps = [
             ts
@@ -2715,8 +2761,14 @@ class HiddenGemService:
             if ts is not None
         ]
         filters = {k: v for k, v in params.model_dump().items() if v is not None}
+        requested_version = params.score_version
+        normalized_version = normalize_score_version(requested_version)
+        if requested_version and normalized_version and requested_version != normalized_version:
+            filters["score_version"] = normalized_version
+            filters["score_version_requested"] = requested_version
         total_tracked = sum(row.total_tracked for row in rows)
         evaluated_7d_total = sum(row.evaluated_7d for row in rows)
+        matured_30d_total = sum(row.matured_30d_count for row in rows)
         invalidated_count = sum(1 for cp in matched_checkpoints if cp.get("invalidated_at"))
         pending_7d_count = sum(
             1
@@ -2743,8 +2795,15 @@ class HiddenGemService:
         limitations = [
             "Aggregates forward outcome checkpoints stored for this account without calling "
             "CoinMarketCap; positive_7d_rate uses matured non-invalidated evaluated_7d "
-            "checkpoints as its denominator rather than total_tracked."
+            "checkpoints as its denominator rather than total_tracked.",
+            "mean_mae_30d averages only checkpoints with a matured ret_30d. "
+            "Interim mae_30d on younger checkpoints is excluded and the field stays null.",
         ]
+        if requested_version and normalized_version and requested_version != normalized_version:
+            limitations.append(
+                f"score_version {requested_version!r} was normalized to {normalized_version!r}. "
+                "Stored versions do not use an hg- prefix."
+            )
         outcome_warnings: list[str] = []
         if invalidated_count > 0:
             outcome_warnings.append(
@@ -2787,6 +2846,7 @@ class HiddenGemService:
                 total_tracked=total_tracked,
                 pending_7d_count=pending_7d_count,
                 matured_evaluated_7d_count=evaluated_7d_total,
+                matured_30d_count=matured_30d_total,
                 invalidated_count=invalidated_count,
                 outcome_status_note=outcome_status_note,
                 filters=filters,
@@ -3241,13 +3301,25 @@ class HiddenGemService:
         dim_tradeability: float | None = None
         dim_risk: float | None = None
         decision_band: str | None = None
+        rejection_codes: list[str] = []
+        rej_raw = row.get("rejection_reasons")
+        if isinstance(rej_raw, list):
+            for item in rej_raw:
+                if isinstance(item, dict) and item.get("code"):
+                    rejection_codes.append(str(item["code"]))
         if isinstance(comp_raw, dict) and comp_raw:
             dim_momentum, dim_tradeability, dim_risk, decision_band = derive_dimension_scores(
                 comp_raw,
                 penalties=pen_raw if isinstance(pen_raw, list) else (),
                 eligibility_status=eligibility,
                 valid_weight_coverage=coverage,
+                rejection_codes=rejection_codes,
             )
+        geometric_rs_7d = as_float(row.get("rs_btc_7d"))
+        arithmetic_rs_7d = as_float(row.get("rs_btc_7d_arithmetic_pp"))
+        return_7d = as_float(row.get("return_7d"))
+        if arithmetic_rs_7d is None:
+            arithmetic_rs_7d = arithmetic_rs_from_geometric(return_7d, geometric_rs_7d)
         return {
             "id": str(row["id"]),
             "scan_run_id": str(row["scan_run_id"]),
@@ -3262,9 +3334,9 @@ class HiddenGemService:
             "volume_24h": as_float(row.get("volume_24h")),
             "return_24h": as_float(row.get("return_24h")),
             "return_7d": as_float(row.get("return_7d")),
-            "rs_btc_7d": as_float(row.get("rs_btc_7d")),
-            "rs_btc_7d_geometric_pct": as_float(row.get("rs_btc_7d")),
-            "rs_btc_7d_arithmetic_pp": as_float(row.get("rs_btc_7d_arithmetic_pp")),
+            "rs_btc_7d": geometric_rs_7d,
+            "rs_btc_7d_geometric_pct": geometric_rs_7d,
+            "rs_btc_7d_arithmetic_pp": arithmetic_rs_7d,
             "raw_score": as_float(row.get("raw_score")),
             "adjusted_score": as_float(row.get("adjusted_score")),
             "momentum_score": dim_momentum,

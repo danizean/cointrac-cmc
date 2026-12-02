@@ -162,8 +162,11 @@ export function WorkspaceEvidenceConsole() {
     if (!initializedRef.current) {
       initializedRef.current = true;
       if (deskCacheFresh(EVIDENCE_LIST_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
-        setInitialFetchDone(true);
-        setReferenceNowMs(Date.now());
+        void Promise.resolve().then(() => {
+          if (!mountedRef.current) return;
+          setInitialFetchDone(true);
+          setReferenceNowMs(Date.now());
+        });
       } else {
         void Promise.resolve().then(() => void loadList(false));
       }

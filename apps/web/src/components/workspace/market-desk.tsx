@@ -10,7 +10,12 @@ import type { EvidenceEnvelope, ToolName } from "@/lib/types";
 import { NAV_LABELS, workspaceCopy } from "@/lib/workspace-copy";
 import { DeskHeaderActions, DeskResultArea, type DeskError } from "./desk-chrome";
 
-type MarketViewMode = "both" | "overview" | "regime" | "altseason";
+type MarketViewMode = "both" | "overview" | "regime";
+
+function marketViewMode(value: string | null | undefined): MarketViewMode {
+  if (value === "overview" || value === "regime" || value === "both") return value;
+  return "both";
+}
 
 const MODE_OPTIONS: {
   id: MarketViewMode;
@@ -22,13 +27,7 @@ const MODE_OPTIONS: {
     id: "both",
     labelEn: "Full desk",
     labelId: "Meja lengkap",
-    tools: ["get_market_overview", "analyze_market_regime", "get_altcoin_season_index"],
-  },
-  {
-    id: "altseason",
-    labelEn: "Altcoin Season",
-    labelId: "Musim Altcoin",
-    tools: ["get_altcoin_season_index"],
+    tools: ["get_market_overview", "analyze_market_regime"],
   },
   {
     id: "overview",
@@ -72,7 +71,7 @@ export function MarketDesk() {
     };
   }, []);
 
-  const mode = modeOverride ?? lastCached?.value.mode ?? "both";
+  const mode = marketViewMode(modeOverride ?? lastCached?.value.mode);
   const quote = quoteOverride ?? lastCached?.value.quote ?? "USD";
   const envelopes = liveEnvelopes ?? lastCached?.value.envelopes ?? [];
   const cachedAt = liveCachedAt ?? lastCached?.cachedAt ?? null;

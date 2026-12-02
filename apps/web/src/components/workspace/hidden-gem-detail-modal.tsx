@@ -16,6 +16,7 @@ import { Badge, Button, Skeleton, type BadgeTone } from "@/components/ui/primiti
 import {
   formatCompactUsd,
   formatPct,
+  formatPp,
   formatUsd,
   formatUtc,
   pctToneClass,
@@ -252,8 +253,18 @@ export function HiddenGemDetailModal({
               <p className={`mt-1 font-mono text-[11px] tabular-nums ${pctToneClass(c.return_7d)}`}>
                 7d {formatPct(c.return_7d, { signed: true })}
               </p>
-              <p className={`mt-0.5 font-mono text-[11px] tabular-nums ${pctToneClass(c.rs_btc_7d)}`}>
-                RS {c.rs_btc_7d !== null ? `${c.rs_btc_7d >= 0 ? "+" : ""}${c.rs_btc_7d.toFixed(1)} pp` : "—"}
+              <p
+                className={`mt-0.5 font-mono text-[11px] tabular-nums ${pctToneClass(
+                  c.rs_btc_7d_arithmetic_pp ?? c.rs_btc_7d,
+                )}`}
+              >
+                RS{" "}
+                {typeof c.rs_btc_7d_arithmetic_pp === "number" &&
+                Number.isFinite(c.rs_btc_7d_arithmetic_pp)
+                  ? formatPp(c.rs_btc_7d_arithmetic_pp, { signed: true, decimals: 1 })
+                  : typeof c.rs_btc_7d === "number" && Number.isFinite(c.rs_btc_7d)
+                    ? formatPct(c.rs_btc_7d, { signed: true, decimals: 1 })
+                    : "—"}
               </p>
             </div>
             <div className="rounded-[10px] border border-border bg-card p-3">
@@ -387,7 +398,10 @@ export function HiddenGemDetailModal({
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px]">
                       <span className="font-medium text-foreground">{name}</span>
                       <div className="flex items-center gap-2 text-muted-foreground">
-                        <span>w={Math.round((comp.effective_weight ?? 0) * 100)}%</span>
+                        <span>
+                          w=
+                          {Number(((comp.effective_weight ?? 0) * 100).toFixed(1))}%
+                        </span>
                         <Badge tone={comp.quality_status === "VALID" ? "neutral" : "warning"}>
                           {comp.quality_status}
                         </Badge>

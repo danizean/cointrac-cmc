@@ -15,10 +15,13 @@ MIN_CAP_WEIGHT_VOLUME_USD = 1_000.0
 SECTOR_SIGNAL_RULES: dict[str, object] = {
     "min_constituents": MIN_SECTOR_CONSTITUENTS,
     "aligned_precedence": [
+        "excess_24h > 0 and excess_7d >= 0 -> LEADING",
+        "excess_24h > 0 and excess_7d < 0 -> GAINING_MOMENTUM",
+        "excess_24h < 0 and excess_7d >= 0 -> WEAKENING",
         "excess_24h < 0 and excess_7d < 0 -> LAGGING",
-        "excess_7d >= 0 and excess_24h < 0 -> WEAKENING",
-        "median_7d <= 0 and median_24h > 0 and excess_24h > 0 -> GAINING_MOMENTUM",
-        "median_7d <= 0 and median_24h > 0 and excess_24h <= 0 -> NEUTRAL",
+        "excess_24h == 0 and excess_7d > 0 -> NEUTRAL",
+        "excess_24h == 0 and excess_7d < 0 -> WEAKENING",
+        "excess_24h == 0 and excess_7d == 0 -> NEUTRAL",
     ],
     "absolute_fallback_rules": [
         "median_7d > 0 and median_24h > 0 and breadth >= 55 -> LEADING",
@@ -114,6 +117,7 @@ def aggregate_sector(
     *,
     market_volume_24h: float | None,
     min_constituents: int = 1,
+    usd_per_quote: float | None = 1.0,
 ) -> SectorAggregate:
     changes_24h = _numbers(item.percent_change_24h for item in constituents)
     changes_7d = _numbers(item.percent_change_7d for item in constituents)
@@ -129,8 +133,12 @@ def aggregate_sector(
         breadth,
         sample_sufficient=(min_constituents <= 1 or sample_ok),
     )
-    cap_24h, outlier_24h = _cap_weighted(constituents, "percent_change_24h")
-    cap_7d, outlier_7d = _cap_weighted(constituents, "percent_change_7d")
+    cap_24h, outlier_24h = _cap_weighted(
+        constituents, "percent_change_24h", usd_per_quote=usd_per_quote
+    )
+    cap_7d, outlier_7d = _cap_weighted(
+        constituents, "percent_change_7d", usd_per_quote=usd_per_quote
+    )
     return SectorAggregate(
         constituent_count=len(constituents),
         median_change_24h_pct=median_24h,
@@ -164,7 +172,13 @@ def _count_zero_volume_excluded(constituents: list[Constituent]) -> int:
     return excluded
 
 
-def _is_plausible_cap_weight_change(item: Constituent, field: str, change: float) -> bool:
+def _is_plausible_cap_weight_change(
+    item: Constituent,
+    field: str,
+    change: float,
+    *,
+    usd_per_quote: float | None = 1.0,
+) -> bool:
     del field, change
     if (
         item.percent_change_24h is not None
@@ -177,15 +191,25 @@ def _is_plausible_cap_weight_change(item: Constituent, field: str, change: float
     ):
         return False
     if (
-        item.market_cap is not None
-        and item.market_cap >= LARGE_CAP_VOLUME_CHECK_USD
-        and (item.volume_24h is None or item.volume_24h < MIN_CAP_WEIGHT_VOLUME_USD)
+        usd_per_quote is not None
+        and usd_per_quote > 0.0
+        and item.market_cap is not None
+        and (item.market_cap * usd_per_quote) >= LARGE_CAP_VOLUME_CHECK_USD
+        and (
+            item.volume_24h is None
+            or (item.volume_24h * usd_per_quote) < MIN_CAP_WEIGHT_VOLUME_USD
+        )
     ):
         return False
     return True
 
 
-def _cap_weighted(constituents: list[Constituent], field: str) -> tuple[float | None, int]:
+def _cap_weighted(
+    constituents: list[Constituent],
+    field: str,
+    *,
+    usd_per_quote: float | None = 1.0,
+) -> tuple[float | None, int]:
     weighted = 0.0
     weight = 0.0
     outlier_excluded = 0
@@ -198,7 +222,7 @@ def _cap_weighted(constituents: list[Constituent], field: str) -> tuple[float | 
             continue
         if not _has_positive_volume(item.volume_24h):
             continue
-        if not _is_plausible_cap_weight_change(item, field, change):
+        if not _is_plausible_cap_weight_change(item, field, change, usd_per_quote=usd_per_quote):
             outlier_excluded += 1
             continue
         weighted += change * market_cap
@@ -233,20 +257,70 @@ def classify_rotation_signal(
     sample_sufficient: bool = True,
 ) -> str | None:
     """Classify sector rotation using matched-horizon excess returns when aligned."""
+    signal, _rule = _rotation_decision(
+        median_24h,
+        median_7d,
+        breadth,
+        excess_24h=excess_24h,
+        excess_7d=excess_7d,
+        sample_sufficient=sample_sufficient,
+    )
+    return signal
+
+
+def rotation_decision_rule(
+    median_24h: float | None,
+    median_7d: float | None,
+    breadth: float | None,
+    *,
+    excess_24h: float | None = None,
+    excess_7d: float | None = None,
+    sample_sufficient: bool = True,
+) -> str | None:
+    """Return the rule id that produced classify_rotation_signal for the same inputs."""
+    _signal, rule = _rotation_decision(
+        median_24h,
+        median_7d,
+        breadth,
+        excess_24h=excess_24h,
+        excess_7d=excess_7d,
+        sample_sufficient=sample_sufficient,
+    )
+    return rule
+
+
+def _rotation_decision(
+    median_24h: float | None,
+    median_7d: float | None,
+    breadth: float | None,
+    *,
+    excess_24h: float | None,
+    excess_7d: float | None,
+    sample_sufficient: bool,
+) -> tuple[str | None, str | None]:
     if not sample_sufficient:
-        return "INSUFFICIENT_DATA"
+        return "INSUFFICIENT_DATA", "insufficient_sample"
     if median_24h is None or median_7d is None or breadth is None:
-        return None
+        return None, "missing_inputs"
     if excess_24h is not None and excess_7d is not None:
+        if excess_24h > 0 and excess_7d >= 0:
+            return "LEADING", "excess_leading"
+        if excess_24h > 0 and excess_7d < 0:
+            return "GAINING_MOMENTUM", "excess_improving"
+        if excess_24h < 0 and excess_7d >= 0:
+            return "WEAKENING", "excess_weakening"
         if excess_24h < 0 and excess_7d < 0:
-            return "LAGGING"
-        if excess_7d >= 0 and excess_24h < 0:
-            return "WEAKENING"
-        if median_7d <= 0 and median_24h > 0:
-            return "GAINING_MOMENTUM" if excess_24h > 0 else "NEUTRAL"
-    elif median_7d <= 0 and median_24h > 0:
-        return "NEUTRAL"
-    return _rotation(median_24h, median_7d, breadth)
+            return "LAGGING", "excess_lagging"
+        if excess_7d > 0:
+            return "NEUTRAL", "excess_flat_positive_7d"
+        if excess_7d < 0:
+            return "WEAKENING", "excess_flat_negative_7d"
+        return "NEUTRAL", "excess_flat"
+    # A 24h rebound against a non-positive 7d trend is not a rotation call
+    # unless matched excess returns are available.
+    if median_7d <= 0 and median_24h > 0:
+        return "NEUTRAL", "absolute_rebound_without_excess"
+    return _rotation(median_24h, median_7d, breadth), "absolute_fallback"
 
 
 def _rotation(

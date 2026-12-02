@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     absolute: "CoinTrac — Trusted Crypto Market Data API & MCP Server",
   },
   description:
-    "Connect ChatGPT, Claude, Gemini, and apps to CoinMarketCap data via 15 MCP tools and 11 REST endpoints with audited EvidenceEnvelope responses.",
+    "Connect ChatGPT, Claude, Gemini, and apps to CoinMarketCap data via 14 MCP tools and 10 REST endpoints with audited EvidenceEnvelope responses.",
   alternates: {
     canonical: "/",
   },

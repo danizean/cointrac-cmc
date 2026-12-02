@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "MCP Integrations — ChatGPT, Claude, Gemini & Hermes",
   alternates: { canonical: "/integrations" },
   description:
-    "Connect ChatGPT, Claude, Gemini, Hermes, Cursor, or Antigravity to CoinTrac's Streamable HTTP MCP server with 15 tools, 6 resources, 3 prompts, and OAuth 2.1 + PKCE.",
+    "Connect ChatGPT, Claude, Gemini, Hermes, Cursor, or Antigravity to CoinTrac's Streamable HTTP MCP server with 14 tools, 6 resources, 3 prompts, and OAuth 2.1 + PKCE.",
   keywords: [
     "CoinTrac MCP integrations",
     "Streamable HTTP MCP server",
@@ -55,7 +55,7 @@ export default function IntegrationsPage() {
         name: "CoinTrac MCP Integrations",
         isPartOf: { "@id": `${origin}/#website` },
         description:
-          "Streamable HTTP MCP integration catalog for ChatGPT, Claude, Gemini, and Hermes with 15 tools, 6 resources, and 3 prompts.",
+          "Streamable HTTP MCP integration catalog for ChatGPT, Claude, Gemini, and Hermes with 14 tools, 6 resources, and 3 prompts.",
       },
       {
         "@type": "BreadcrumbList",

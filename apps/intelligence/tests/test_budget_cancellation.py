@@ -52,7 +52,7 @@ async def test_cancelled_upstream_call_holds_unknown_and_reraises() -> None:
         client=_CancelOnGet(),  # type: ignore[arg-type]
     )
     with pytest.raises(asyncio.CancelledError):
-        await client.fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+        await client.fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
     assert len(store.events) == 1
     event = store.events[0]
     assert event.credit_status == "unknown"
@@ -109,7 +109,7 @@ def _client(store: MemoryBudgetStore, http: object) -> CMCClient:
 async def test_cancel_before_reservation_rpc_creates_no_hold() -> None:
     store = _CancelBeforeReserve()
     with pytest.raises(asyncio.CancelledError):
-        await _client(store, _CancelOnGet()).fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+        await _client(store, _CancelOnGet()).fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
     assert store.events == []
 
 
@@ -117,7 +117,7 @@ async def test_cancel_before_reservation_rpc_creates_no_hold() -> None:
 async def test_cancel_during_reservation_does_not_invent_a_hold() -> None:
     store = _CancelDuringReserve()
     with pytest.raises(asyncio.CancelledError):
-        await _client(store, _CancelOnGet()).fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+        await _client(store, _CancelOnGet()).fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
     assert store.entered is True
     assert store.events == []
 
@@ -126,7 +126,7 @@ async def test_cancel_during_reservation_does_not_invent_a_hold() -> None:
 async def test_lost_reservation_response_is_reconciled_under_the_same_key() -> None:
     store = _CommitThenLoseResponse()
     with pytest.raises(asyncio.CancelledError):
-        await _client(store, _CancelOnGet()).fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+        await _client(store, _CancelOnGet()).fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
     assert len(store.events) == 1
     event = store.events[0]
     assert event.idempotency_key
@@ -146,11 +146,11 @@ async def test_same_idempotency_key_does_not_double_charge() -> None:
         now=lambda: now,
     )
     first = await budget.reserve_upstream(
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         idempotency_key="cmc:sameattempt",
     )
     second = await budget.reserve_upstream(
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         idempotency_key="cmc:sameattempt",
     )
     assert first.allowed and second.allowed
@@ -170,7 +170,7 @@ async def test_successful_reconcile_records_actual_credits() -> None:
         now=lambda: now,
     )
     decision = await budget.reserve_upstream(
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         idempotency_key="cmc:knownattempt",
     )
     await budget.reconcile_upstream(
@@ -179,7 +179,7 @@ async def test_successful_reconcile_records_actual_credits() -> None:
         actual_credits=2,
         error_category=None,
         reservation_credits=decision.reservation_credits,
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         cache_status="MISS",
         caller="user",
         attempt_no=1,
@@ -205,7 +205,7 @@ async def test_failed_reconcile_keeps_the_traceable_hold() -> None:
         now=lambda: now,
     )
     await budget.reserve_upstream(
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         idempotency_key="cmc:heldattempt",
     )
     await budget.reconcile_upstream(
@@ -214,7 +214,7 @@ async def test_failed_reconcile_keeps_the_traceable_hold() -> None:
         actual_credits=2,
         error_category=None,
         reservation_credits=1,
-        endpoint="/v2/cryptocurrency/quotes/latest",
+        endpoint="/v3/cryptocurrency/quotes/latest",
         cache_status="MISS",
         caller="user",
         attempt_no=1,
@@ -251,7 +251,7 @@ async def test_cancel_during_reconcile_still_finishes_and_reraises() -> None:
     store = _SlowReconcile()
 
     async def run() -> None:
-        await _client(store, _OkGet()).fetch("/v2/cryptocurrency/quotes/latest", {"id": "1"})
+        await _client(store, _OkGet()).fetch("/v3/cryptocurrency/quotes/latest", {"id": "1"})
 
     task = asyncio.create_task(run())
     await store.started.wait()

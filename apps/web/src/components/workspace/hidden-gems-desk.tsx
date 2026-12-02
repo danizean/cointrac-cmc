@@ -36,6 +36,7 @@ import {
   formatGroupedDigits,
   formatGroupedInteger,
   formatPct,
+  formatPp,
   formatUsd,
   formatUtc,
   parseGroupedDigits,
@@ -58,6 +59,7 @@ import {
   removeFromHiddenGemWatchlist,
 } from "@/lib/hidden-gems-api";
 import {
+  compareCandidatePriority,
   confidenceBadgeTone,
   dedupeCandidatesByAsset,
   eligibilityBadgeTone,
@@ -157,9 +159,24 @@ function scoreBarColor(score: number | null): string {
 function sortMetricValue(cand: CandidateSummary, sortBy: SortMetric): number {
   if (sortBy === "return_24h") return cand.return_24h ?? Number.NEGATIVE_INFINITY;
   if (sortBy === "return_7d") return cand.return_7d ?? Number.NEGATIVE_INFINITY;
-  if (sortBy === "rs_btc_7d") return cand.rs_btc_7d ?? Number.NEGATIVE_INFINITY;
+  if (sortBy === "rs_btc_7d") {
+    return cand.rs_btc_7d_arithmetic_pp ?? cand.rs_btc_7d ?? Number.NEGATIVE_INFINITY;
+  }
   if (sortBy === "market_cap") return cand.market_cap ?? Number.POSITIVE_INFINITY;
   return cand.adjusted_score ?? -1;
+}
+
+function formatCandidateRsBtc7d(cand: CandidateSummary): string {
+  if (
+    typeof cand.rs_btc_7d_arithmetic_pp === "number" &&
+    Number.isFinite(cand.rs_btc_7d_arithmetic_pp)
+  ) {
+    return formatPp(cand.rs_btc_7d_arithmetic_pp, { signed: true, decimals: 1 });
+  }
+  if (typeof cand.rs_btc_7d === "number" && Number.isFinite(cand.rs_btc_7d)) {
+    return formatPct(cand.rs_btc_7d, { signed: true, decimals: 1 });
+  }
+  return "—";
 }
 
 interface HiddenGemsWorkspaceCache {
@@ -261,6 +278,7 @@ export function HiddenGemsDesk() {
   }, []);
   const filterStateRef = useRef({
     runScope,
+    groupByAsset,
     filterTrack,
     filterHorizon,
     filterMinScore,
@@ -271,6 +289,7 @@ export function HiddenGemsDesk() {
   useEffect(() => {
     filterStateRef.current = {
       runScope,
+      groupByAsset,
       filterTrack,
       filterHorizon,
       filterMinScore,
@@ -279,6 +298,7 @@ export function HiddenGemsDesk() {
     };
   }, [
     runScope,
+    groupByAsset,
     filterTrack,
     filterHorizon,
     filterMinScore,
@@ -340,7 +360,9 @@ export function HiddenGemsDesk() {
         confidence: filterConfidence,
         eligibility: filterEligibility || undefined,
         run_id: targetRunId,
-        limit: 120,
+        latest_run_only: runScope !== "all",
+        deduplicate_by_asset: groupByAsset,
+        limit: 200,
       });
       if (!mountedRef.current || filterSeqRef.current !== reqSeq) return;
       setFiltering(false);
@@ -356,6 +378,7 @@ export function HiddenGemsDesk() {
       filterHorizon,
       filterMinScore,
       filterTrack,
+      groupByAsset,
       runScope,
     ],
   );
@@ -391,7 +414,9 @@ export function HiddenGemsDesk() {
         confidence: filters.filterConfidence,
         eligibility: filters.filterEligibility || undefined,
         run_id: targetRunId,
-        limit: 120,
+        latest_run_only: filters.runScope !== "all",
+        deduplicate_by_asset: filters.groupByAsset,
+        limit: 200,
       });
       if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
 
@@ -618,7 +643,9 @@ export function HiddenGemsDesk() {
     if (typeof f.min_market_cap_usd === "number") setMinCap(String(f.min_market_cap_usd));
     if (typeof f.max_market_cap_usd === "number") setMaxCap(String(f.max_market_cap_usd));
     if (typeof f.min_volume_24h_usd === "number") setMinVol(String(f.min_volume_24h_usd));
-    if (typeof f.min_vol_to_mcap === "number") setMinVolRatio(String(f.min_vol_to_mcap));
+    if (typeof f.min_vol_to_mcap === "number" && Number.isFinite(f.min_vol_to_mcap)) {
+      setMinVolRatio(String(Number(f.min_vol_to_mcap.toFixed(4))));
+    }
     if (typeof f.min_listing_age_days === "number") setMinListingDays(String(f.min_listing_age_days));
     if (typeof f.max_early_return_24h_pct === "number") {
       setMaxEarly24h(String(f.max_early_return_24h_pct));
@@ -699,6 +726,9 @@ export function HiddenGemsDesk() {
       : filtered.map((row) => ({ primary: row, variants: [row] }));
 
     return [...groups].sort((a, b) => {
+      if (sortBy === "score") {
+        return compareCandidatePriority(a.primary, b.primary);
+      }
       const va = sortMetricValue(a.primary, sortBy);
       const vb = sortMetricValue(b.primary, sortBy);
       if (sortBy === "market_cap") return va - vb;
@@ -706,6 +736,20 @@ export function HiddenGemsDesk() {
     });
   }, [candidates, groupByAsset, searchQuery, sortBy]);
   const visibleRows = displayedRows.slice(0, rowLimit);
+
+  const dedupedRejections = useMemo(() => {
+    const map = new Map<string, { item: RejectionSummary; count: number }>();
+    for (const rej of rejections) {
+      const key = `${rej.symbol ?? rej.asset_id ?? "ASSET"}|${rej.rejection_stage}|${rej.rejection_code}|${rej.rejection_reason}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, { item: rej, count: 1 });
+      }
+    }
+    return Array.from(map.values());
+  }, [rejections]);
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
@@ -1165,8 +1209,8 @@ export function HiddenGemsDesk() {
               id: "rejections",
               label:
                 locale === "id"
-                  ? `Riwayat Scan & Penolakan (${rejections.length})`
-                  : `Runs & Rejections (${rejections.length})`,
+                  ? `Riwayat Scan & Penolakan (${rejections.length > 0 ? dedupedRejections.length : (inspectedScan?.candidates_rejected ?? 0)})`
+                  : `Runs & Rejections (${rejections.length > 0 ? dedupedRejections.length : (inspectedScan?.candidates_rejected ?? 0)})`,
               icon: AlertCircle,
             },
             {
@@ -1562,11 +1606,11 @@ export function HiddenGemsDesk() {
                               </span>
                             </td>
                             <td
-                              className={`px-3 py-3 text-right font-mono tabular-nums ${pctToneClass(cand.rs_btc_7d)}`}
+                              className={`px-3 py-3 text-right font-mono tabular-nums ${pctToneClass(
+                                cand.rs_btc_7d_arithmetic_pp ?? cand.rs_btc_7d,
+                              )}`}
                             >
-                              {cand.rs_btc_7d !== null
-                                ? `${cand.rs_btc_7d >= 0 ? "+" : ""}${cand.rs_btc_7d.toFixed(1)} pp`
-                                : "—"}
+                              {formatCandidateRsBtc7d(cand)}
                             </td>
                             <td className="px-4 py-3 text-right">
                               <div className="inline-flex items-center gap-1.5">
@@ -1682,10 +1726,12 @@ export function HiddenGemsDesk() {
                         </div>
                         <div>
                           <span className="block text-subtle-foreground">RS BTC 7d</span>
-                          <span className={pctToneClass(cand.rs_btc_7d)}>
-                            {cand.rs_btc_7d !== null
-                              ? `${cand.rs_btc_7d >= 0 ? "+" : ""}${cand.rs_btc_7d.toFixed(1)} pp`
-                              : "—"}
+                          <span
+                            className={pctToneClass(
+                              cand.rs_btc_7d_arithmetic_pp ?? cand.rs_btc_7d,
+                            )}
+                          >
+                            {formatCandidateRsBtc7d(cand)}
                           </span>
                         </div>
                       </div>
@@ -1879,13 +1925,13 @@ export function HiddenGemsDesk() {
                 ? `Audit Log Penolakan Hard-Gate (${inspectedScan ? `#${inspectedScan.id.slice(0, 8)}` : "—"})`
                 : `Hard-Gate Rejections (${inspectedScan ? `#${inspectedScan.id.slice(0, 8)}` : "—"})`}
             </h2>
-            {rejections.length === 0 ? (
+            {dedupedRejections.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 No rejections logged for the inspected scan run.
               </p>
             ) : (
               <div className="max-h-96 overflow-y-auto divide-y divide-border">
-                {rejections.slice(0, 60).map((rej) => (
+                {dedupedRejections.slice(0, 60).map(({ item: rej, count }) => (
                   <div
                     key={rej.id}
                     className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -1898,6 +1944,7 @@ export function HiddenGemsDesk() {
                     </div>
                     <Badge tone="neutral">
                       {rej.rejection_stage}/{rej.rejection_code}
+                      {count > 1 ? ` (×${count})` : ""}
                     </Badge>
                   </div>
                 ))}

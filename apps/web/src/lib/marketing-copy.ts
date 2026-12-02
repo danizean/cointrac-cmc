@@ -89,7 +89,7 @@ const en: MarketingCopy = {
   home: {
     eyebrow: "Crypto Market API & MCP",
     title: "Give your AI assistant live crypto market data it can trust.",
-    lede: "CoinTrac turns CoinMarketCap feeds into 11 market REST endpoints, Hidden Gem Discovery, and 15 MCP tools with typed schemas. Every response includes its data source, freshness, and any missing fields—nothing is guessed.",
+    lede: "CoinTrac turns CoinMarketCap feeds into 10 market REST endpoints, Hidden Gem Discovery, and 14 MCP tools with typed schemas. Every response includes its data source, freshness, and any missing fields—nothing is guessed.",
     primaryCta: "Create free account",
     secondaryCta: "Read API docs",
     problemTitle: "Clear numbers, honest gaps.",
@@ -99,7 +99,7 @@ const en: MarketingCopy = {
     values: [
       {
         title: "Market intelligence & Hidden Gem Discovery",
-        body: "Macro overview, 90-day altcoin season index, 4-signal regime, DEX contract and holder checks on asset profiles, mover trending ranks, Hidden Gem Discovery, and 7-sector rotation.",
+        body: "Macro overview, 4-signal regime, DEX contract and holder checks on asset profiles, mover trending ranks, Hidden Gem Discovery, and 7-sector rotation.",
       },
       {
         title: "Screening, risk & CoinTrac AI",
@@ -115,7 +115,7 @@ const en: MarketingCopy = {
     flow: [
       { title: "CoinMarketCap data", body: "Fetches market quotes and metadata, tracking plan limits and missing fields." },
       { title: "Python calculations", body: "Runs fixed quantitative formulas (relative strength, regime rules, and 365-day volatility when OHLCV is enabled)." },
-      { title: "REST & MCP", body: "Exposes the 11 core intelligence tools over /v1/* HTTP routes plus Hidden Gem Discovery and 15 typed tools over MCP." },
+      { title: "REST & MCP", body: "Exposes the 10 core intelligence tools over /v1/* HTTP routes plus Hidden Gem Discovery and 14 typed tools over MCP." },
       { title: "Structured response", body: "Returns JSON with status, data mode, freshness, and a list of limitations." },
     ],
     flowNote: "Cached and snapshot responses are always labeled so you know how fresh the data is.",
@@ -124,7 +124,7 @@ const en: MarketingCopy = {
     channels: [
       { title: "Web console", body: "Test tools in the Playground, inspect saved evidence, and manage your API keys." },
       { title: "View MCP integrations", body: "Connect MCP clients via Streamable HTTP using an API key or OAuth 2.1 + PKCE." },
-      { title: "REST endpoints", body: "11 JSON endpoints with typed schemas, per-key rate limits, and saved evidence logs." },
+      { title: "REST endpoints", body: "10 JSON endpoints with typed schemas, per-key rate limits, and saved evidence logs." },
     ],
     mcpNote: "Works with API keys (x-cointrac-key) and includes OAuth 2.1 + PKCE support.",
     previewTitle: "Available tools",
@@ -165,7 +165,7 @@ const en: MarketingCopy = {
     plans: [
       {
         title: "Free Account",
-        body: "Includes 5 active API keys, 60 requests/min per key, access to all 11 intelligence REST tools, Hidden Gem Discovery, 15 MCP tools, and saved evidence history.",
+        body: "Includes 5 active API keys, 60 requests/min per key, access to all 10 intelligence REST tools, Hidden Gem Discovery, 14 MCP tools, and saved evidence history.",
       },
       {
         title: "MCP Access",
@@ -176,7 +176,7 @@ const en: MarketingCopy = {
         body: "Historical OHLCV and 365-day risk metrics (volatility, max drawdown, beta, correlation) use /v5/cryptocurrency/ohlcv/historical, which Basic and Startup may call. A live HTTP 403 still leaves those fields null.",
       },
     ],
-    pricingNote: "Currently free to use · No paid checkout required · Cache hits use 0 CoinTrac credits.",
+    pricingNote: "Free stays complete during beta with 5 active API keys and 60 requests/min. Cache hits use 0 CoinTrac credits.",
     faqTitle: "Common questions",
     faq: [
       {
@@ -207,14 +207,14 @@ const en: MarketingCopy = {
   },
   capabilities: {
     eyebrow: "Product Catalog",
-    title: "11 REST endpoints. 15 MCP tools.",
+    title: "10 REST endpoints. 14 MCP tools.",
     lede: "Every core intelligence tool works identically over REST and MCP, alongside Hidden Gem Discovery tools and get_capabilities with typed output schemas. Below is what each core tool does and how status flags work.",
     catalogNote: "Tool summaries match the catalog published on this page.",
     groups: [
       {
         id: "market",
         title: "Market & asset analysis",
-        body: "Market overview, regime, altcoin season index, single-asset profile, and sector rotation.",
+        body: "Market overview, regime, single-asset profile, and sector rotation.",
       },
       {
         id: "risk",
@@ -241,7 +241,7 @@ const en: MarketingCopy = {
   integrations: {
     eyebrow: "MCP Integrations",
     title: "Bring market tools to your AI agent.",
-    lede: "CoinTrac provides one Streamable HTTP MCP server over HTTPS with 15 tools (with typed outputSchema), 6 resources (3 static + 3 URI templates), and 3 prompts. Connect your AI client using an API key or OAuth 2.1.",
+    lede: "CoinTrac provides one Streamable HTTP MCP server over HTTPS with 14 tools (with typed outputSchema), 6 resources (3 static + 3 URI templates), and 3 prompts. Connect your AI client using an API key or OAuth 2.1.",
     conceptTitle: "Streamable HTTP over HTTPS",
     conceptBody:
       "Send MCP JSON-RPC requests directly to /mcp over TLS. Every tool returns the same EvidenceEnvelope[T] format as the REST API.",
@@ -261,7 +261,7 @@ const en: MarketingCopy = {
         name: "ChatGPT",
         status: "Streamable HTTP · Bearer / API Key",
         detail:
-          "Connects via Streamable HTTP using your CoinTrac API key (Bearer or x-cointrac-key) with access to all 15 typed MCP tools, including Hidden Gem read-only tools.",
+          "Connects via Streamable HTTP using your CoinTrac API key (Bearer or x-cointrac-key) with access to all 14 typed MCP tools, including Hidden Gem read-only tools.",
       },
       {
         name: "Claude",
@@ -279,14 +279,14 @@ const en: MarketingCopy = {
         name: "Hermes",
         status: "Streamable HTTP · API Key / Bearer",
         detail:
-          "Connects directly over Streamable HTTP with x-cointrac-key or Bearer auth for all 15 structured outputSchema tools, 6 resources, and 3 prompts.",
+          "Connects directly over Streamable HTTP with x-cointrac-key or Bearer auth for all 14 structured outputSchema tools, 6 resources, and 3 prompts.",
       },
     ],
   },
   docs: {
     eyebrow: "API & MCP Documentation",
     title: "Everything you need to integrate CoinTrac.",
-    lede: "Explore all 11 intelligence REST endpoints, /v1/capabilities, Hidden Gem routes, and 15 MCP tools—or open the interactive OpenAPI reference.",
+    lede: "Explore all 10 intelligence REST endpoints, /v1/capabilities, Hidden Gem routes, and 14 MCP tools—or open the interactive OpenAPI reference.",
     open: "Open",
     source: "Endpoint / Route",
     planned: "Planned",
@@ -313,7 +313,7 @@ const en: MarketingCopy = {
       },
       {
         title: "Product catalog",
-        body: "Browse all 11 intelligence REST endpoints, Hidden Gem Discovery, and 15 MCP tools, including response statuses (OK, PARTIAL, TIER_RESTRICTED) and null-safety rules.",
+        body: "Browse all 10 intelligence REST endpoints, Hidden Gem Discovery, and 14 MCP tools, including response statuses (OK, PARTIAL, TIER_RESTRICTED) and null-safety rules.",
         links: [{ href: "/product", label: "View Product catalog" }],
         sources: ["/product"],
       },
@@ -362,7 +362,7 @@ const id: MarketingCopy = {
   home: {
     eyebrow: "API & MCP Data Pasar Kripto",
     title: "Beri asisten AI Anda data pasar kripto langsung yang bisa dipercaya.",
-    lede: "CoinTrac mengolah data CoinMarketCap menjadi 11 endpoint REST pasar, Hidden Gem Discovery, dan 15 tool MCP berskema ketik. Setiap respons mencatat sumber data, kesegarannya, dan bagian yang tidak tersedia—tanpa menebak-nebak.",
+    lede: "CoinTrac mengolah data CoinMarketCap menjadi 10 endpoint REST pasar, Hidden Gem Discovery, dan 14 tool MCP berskema ketik. Setiap respons mencatat sumber data, kesegarannya, dan bagian yang tidak tersedia—tanpa menebak-nebak.",
     primaryCta: "Buat akun gratis",
     secondaryCta: "Baca dokumentasi",
     problemTitle: "Angka jelas, kekurangan data tetap jujur.",
@@ -372,7 +372,7 @@ const id: MarketingCopy = {
     values: [
       {
         title: "Intelijen pasar & Hidden Gem Discovery",
-        body: "Ringkasan makro, indeks altcoin season 90 hari, regime 4 sinyal, cek kontrak DEX dan holder di profil aset, peringkat trending pada mover, Hidden Gem Discovery, dan rotasi 7 sektor.",
+        body: "Ringkasan makro, regime 4 sinyal, cek kontrak DEX dan holder di profil aset, peringkat trending pada mover, Hidden Gem Discovery, dan rotasi 7 sektor.",
       },
       {
         title: "Screening, risiko & CoinTrac AI",
@@ -388,7 +388,7 @@ const id: MarketingCopy = {
     flow: [
       { title: "Data CoinMarketCap", body: "Mengambil data pasar dan mencatat batas paket maupun kolom yang kosong." },
       { title: "Hitungan Python", body: "Menjalankan rumus tetap (kekuatan relatif, aturan regime, dan volatilitas 365 hari saat OHLCV tersedia)." },
-      { title: "REST & MCP", body: "Menyediakan 11 tool inti lewat rute HTTP /v1/* serta Hidden Gem Discovery & 15 tool lewat server MCP." },
+      { title: "REST & MCP", body: "Menyediakan 10 tool inti lewat rute HTTP /v1/* serta Hidden Gem Discovery dan 14 tool lewat server MCP." },
       { title: "Respons terstruktur", body: "Mengembalikan JSON berisi status, mode data, kesegaran, dan daftar keterbatasan." },
     ],
     flowNote: "Data cache dan snapshot selalu diberi label agar Anda tahu seberapa baru datanya.",
@@ -397,7 +397,7 @@ const id: MarketingCopy = {
     channels: [
       { title: "Konsol web", body: "Coba tool di Playground, lihat riwayat bukti, dan kelola API key akun Anda." },
       { title: "Lihat integrasi MCP", body: "Hubungkan klien MCP lewat Streamable HTTP menggunakan API key atau OAuth 2.1 + PKCE." },
-      { title: "Endpoint REST", body: "11 endpoint JSON dengan skema rapi, batas request per key, dan log bukti otomatis." },
+      { title: "Endpoint REST", body: "10 endpoint JSON dengan skema rapi, batas request per key, dan log bukti otomatis." },
     ],
     mcpNote: "Mendukung API key (x-cointrac-key) serta OAuth 2.1 + PKCE.",
     previewTitle: "Tool yang tersedia",
@@ -438,7 +438,7 @@ const id: MarketingCopy = {
     plans: [
       {
         title: "Akun Gratis",
-        body: "Sudah termasuk 5 API key aktif, 60 request/menit per key, akses ke 11 tool REST, Hidden Gem Discovery, 15 tool MCP, serta riwayat bukti.",
+        body: "Sudah termasuk 5 API key aktif, 60 request/menit per key, akses ke 10 tool REST, Hidden Gem Discovery, 14 tool MCP, serta riwayat bukti.",
       },
       {
         title: "Akses MCP",
@@ -449,7 +449,7 @@ const id: MarketingCopy = {
         body: "Data historis OHLCV dan metrik risiko 365 hari (volatilitas, max drawdown, beta, korelasi) memakai /v5/cryptocurrency/ohlcv/historical, yang boleh dipanggil Basic dan Startup. HTTP 403 yang benar tetap membuat metrik itu null.",
       },
     ],
-    pricingNote: "Gratis digunakan saat ini · Tidak ada pembayaran · Cache hit memakai 0 kredit CoinTrac.",
+    pricingNote: "Paket gratis tetap lengkap selama masa beta dengan 5 API key aktif dan 60 request/menit. Cache hit memakai 0 kredit CoinTrac.",
     faqTitle: "Pertanyaan umum",
     faq: [
       {
@@ -480,14 +480,14 @@ const id: MarketingCopy = {
   },
   capabilities: {
     eyebrow: "Katalog Produk",
-    title: "11 endpoint REST. 15 tool MCP.",
+    title: "10 endpoint REST. 14 tool MCP.",
     lede: "Setiap tool intelijen inti bekerja dengan logika yang sama di REST dan MCP, dilengkapi tool Hidden Gem Discovery serta get_capabilities dengan outputSchema terstruktur.",
     catalogNote: "Ringkasan tiap tool mengikuti katalog yang diterbitkan di halaman ini.",
     groups: [
       {
         id: "market",
         title: "Analisis pasar & aset",
-        body: "Ringkasan pasar, regime, indeks altcoin season, profil aset, dan rotasi sektor.",
+        body: "Ringkasan pasar, regime, profil aset, dan rotasi sektor.",
       },
       {
         id: "risk",
@@ -514,7 +514,7 @@ const id: MarketingCopy = {
   integrations: {
     eyebrow: "Integrasi MCP",
     title: "Hubungkan agen AI ke data CoinTrac.",
-    lede: "CoinTrac menyediakan satu server MCP Streamable HTTP melalui HTTPS dengan 15 tool (dengan outputSchema), 6 resource (3 statis + 3 template URI), dan 3 prompt. Hubungkan klien AI Anda menggunakan API key atau OAuth 2.1.",
+    lede: "CoinTrac menyediakan satu server MCP Streamable HTTP melalui HTTPS dengan 14 tool (dengan outputSchema), 6 resource (3 statis + 3 template URI), dan 3 prompt. Hubungkan klien AI Anda menggunakan API key atau OAuth 2.1.",
     conceptTitle: "Streamable HTTP melalui HTTPS",
     conceptBody:
       "Kirim permintaan MCP JSON-RPC langsung ke /mcp melalui HTTPS. Setiap tool mengembalikan format EvidenceEnvelope[T] yang sama dengan REST API.",
@@ -534,7 +534,7 @@ const id: MarketingCopy = {
         name: "ChatGPT",
         status: "Streamable HTTP · Bearer / API Key",
         detail:
-          "Terhubung melalui Streamable HTTP memakai API key CoinTrac (Bearer atau x-cointrac-key) dengan akses ke 15 tool MCP bertipe, termasuk tool read-only Hidden Gem.",
+          "Terhubung melalui Streamable HTTP memakai API key CoinTrac (Bearer atau x-cointrac-key) dengan akses ke 14 tool MCP bertipe, termasuk tool read-only Hidden Gem.",
       },
       {
         name: "Claude",
@@ -552,14 +552,14 @@ const id: MarketingCopy = {
         name: "Hermes",
         status: "Streamable HTTP · API Key / Bearer",
         detail:
-          "Terhubung langsung melalui Streamable HTTP dengan x-cointrac-key atau Bearer auth untuk seluruh 15 tool outputSchema, 6 resource, dan 3 prompt.",
+          "Terhubung langsung melalui Streamable HTTP dengan x-cointrac-key atau Bearer auth untuk seluruh 14 tool outputSchema, 6 resource, dan 3 prompt.",
       },
     ],
   },
   docs: {
     eyebrow: "Dokumentasi API & MCP",
     title: "Semua panduan untuk mengintegrasikan CoinTrac.",
-    lede: "Pelajari 11 endpoint REST intelijen, /v1/capabilities, rute Hidden Gem, serta 15 tool MCP—atau buka referensi OpenAPI interaktif.",
+    lede: "Pelajari 10 endpoint REST intelijen, /v1/capabilities, rute Hidden Gem, serta 14 tool MCP—atau buka referensi OpenAPI interaktif.",
     open: "Buka",
     source: "Endpoint / Rute",
     planned: "Direncanakan",
@@ -586,7 +586,7 @@ const id: MarketingCopy = {
       },
       {
         title: "Katalog Produk",
-        body: "Lihat seluruh 11 endpoint REST, Hidden Gem Discovery, dan 15 tool MCP beserta arti status (OK, PARTIAL, TIER_RESTRICTED) dan aturan null-safe.",
+        body: "Lihat seluruh 10 endpoint REST, Hidden Gem Discovery, dan 14 tool MCP beserta arti status (OK, PARTIAL, TIER_RESTRICTED) dan aturan null-safe.",
         links: [{ href: "/product", label: "Lihat Katalog Produk" }],
         sources: ["/product"],
       },

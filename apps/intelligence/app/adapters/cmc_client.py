@@ -33,16 +33,14 @@ from app.services.budget import (
 CMC_KEY_HEADER = "X-CMC_PRO_API_KEY"
 RETRY_DELAYS_SECONDS = (1, 2, 4)
 # Simulated Basic never calls these. A live 403 still degrades that scan.
-# OHLCV, k-line, price-performance, and market-pairs are not here: current docs
-# list them on Basic as well as Startup.
+# OHLCV, k-line, price-performance, market-pairs, global historical, and fear
+# and greed historical are not here: current docs list them on Basic as well.
 STARTUP_ONLY_ENDPOINTS = frozenset(
     {
         "/v1/cryptocurrency/listings/new",
         "/v1/cryptocurrency/trending/latest",
         "/v1/cryptocurrency/trending/gainers-losers",
         "/v1/cryptocurrency/trending/most-visited",
-        "/v1/global-metrics/quotes/historical",
-        "/v3/fear-and-greed/historical",
         "/v1/dex/tokens/trending/list",
         "/v1/dex/new/list",
         "/v1/dex/meme/list",
@@ -112,7 +110,22 @@ CMCErrorCategory = Literal[
     "client_error",
 ]
 _AUTH_ERROR_CODES = frozenset({1001, 1002})
+_KEY_STATE_ERROR_CODES = frozenset({1003, 1004, 1007})
+_PLAN_ERROR_CODES = frozenset({1005, 1006})
 _RATE_LIMIT_ERROR_CODES = frozenset({1008, 1009, 1010, 1011})
+_DOCUMENTED_ERRORS = {
+    1001: "API_KEY_INVALID",
+    1002: "API_KEY_MISSING",
+    1003: "API_KEY_PLAN_REQUIRES_PAYEMENT",
+    1004: "API_KEY_PLAN_PAYMENT_EXPIRED",
+    1005: "API_KEY_REQUIRED",
+    1006: "API_KEY_PLAN_NOT_AUTHORIZED",
+    1007: "API_KEY_DISABLED",
+    1008: "API_KEY_PLAN_MINUTE_RATE_LIMIT_REACHED",
+    1009: "API_KEY_PLAN_DAILY_RATE_LIMIT_REACHED",
+    1010: "API_KEY_PLAN_MONTHLY_RATE_LIMIT_REACHED",
+    1011: "IP_RATE_LIMIT_REACHED",
+}
 
 
 class CMCBudgetDeniedError(Exception):
@@ -477,8 +490,27 @@ class CMCClient:
                 http_status=response.status_code,
                 cmc_error_code=error_code,
             )
-        if response.status_code == 403 or error_code == 1006:
-            reason = _restriction_reason(response.status_code, error_code)
+        if response.status_code == 402 or error_code in _KEY_STATE_ERROR_CODES:
+            reason = _documented_error(response.status_code, error_code)
+            if private:
+                raise CMCEndpointUnavailableError(
+                    endpoint,
+                    reason,
+                    category="auth_invalid",
+                    http_status=response.status_code,
+                    cmc_error_code=error_code,
+                )
+            return await self._fallback(
+                endpoint,
+                params,
+                key,
+                reason,
+                category="auth_invalid",
+                http_status=response.status_code,
+                cmc_error_code=error_code,
+            )
+        if response.status_code == 403 or error_code in _PLAN_ERROR_CODES:
+            reason = _documented_error(response.status_code, error_code)
             if private:
                 raise CMCEndpointUnavailableError(
                     endpoint,
@@ -920,7 +952,9 @@ def _terminal_error_category(response: httpx.Response) -> str | None:
     error_code = _error_code(payload)
     if response.status_code == 401 or error_code in _AUTH_ERROR_CODES:
         return "auth_invalid"
-    if response.status_code == 403 or error_code == 1006:
+    if response.status_code == 402 or error_code in _KEY_STATE_ERROR_CODES:
+        return "auth_invalid"
+    if response.status_code == 403 or error_code in _PLAN_ERROR_CODES:
         return "tier_restricted"
     if response.status_code == 429 or error_code in _RATE_LIMIT_ERROR_CODES:
         return "rate_limited"
@@ -931,8 +965,10 @@ def _terminal_error_category(response: httpx.Response) -> str | None:
     return None
 
 
-def _restriction_reason(status_code: int, error_code: int | None) -> str:
-    return f"HTTP {status_code} CMC {error_code} Plan Upgrade Required"
+def _documented_error(status_code: int, error_code: int | None) -> str:
+    """Use the error names from the CMC rate-limit and troubleshooting guide."""
+    name = _DOCUMENTED_ERRORS.get(error_code or -1, "request rejected")
+    return f"HTTP {status_code} CMC {error_code} {name}"
 
 
 def _iso(value: datetime | None) -> str | None:

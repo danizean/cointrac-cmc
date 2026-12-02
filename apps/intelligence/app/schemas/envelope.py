@@ -64,7 +64,23 @@ class EvidenceMeta(StrictModel):
     freshness: Freshness
     retrieved_at_utc: datetime
     source_timestamps: dict[str, datetime]
-    cmc_endpoints_called: list[str]
+    cmc_endpoints_called: list[str] = Field(
+        description=(
+            "Endpoints this request sent to CoinMarketCap. Empty on a cache hit "
+            "and when capability metadata blocked the call before the network."
+        ),
+    )
+    cmc_endpoints_skipped: list[str] = Field(
+        default_factory=list,
+        description="Endpoints not sent because recorded capability metadata blocked them.",
+    )
+    data_source_endpoints: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Endpoints whose payload was used, including cache and warehouse. "
+            "This is not a billing log."
+        ),
+    )
     cmc_credit_cost: int = Field(ge=0)
     cache_hit: bool
 

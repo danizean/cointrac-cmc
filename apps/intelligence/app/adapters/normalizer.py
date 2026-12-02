@@ -120,11 +120,35 @@ def as_float(value: object) -> float | None:
 
 
 def quote_of(asset: Mapping[str, object], currency: str) -> dict[str, object]:
+    """Read one conversion from a v2 quote map or a v3 quote array."""
     quote = asset.get("quote")
-    if not isinstance(quote, dict):
-        return {}
-    block = quote.get(currency) or quote.get(currency.upper())
-    return block if isinstance(block, dict) else {}
+    target = currency.strip().upper() or "USD"
+    if isinstance(quote, dict):
+        block = quote.get(currency) or quote.get(target)
+        return block if isinstance(block, dict) else {}
+    if isinstance(quote, list):
+        for block in quote:
+            if not isinstance(block, dict):
+                continue
+            symbol = str(block.get("symbol") or "").strip().upper()
+            if symbol == target or (target == "USD" and block.get("id") == 2781):
+                return block
+    return {}
+
+
+def tag_labels(tags: object) -> list[str]:
+    """Normalize CMC tags whether they are strings or v3 tag objects."""
+    if not isinstance(tags, list):
+        return []
+    labels: list[str] = []
+    for item in tags:
+        if isinstance(item, str) and item.strip():
+            labels.append(item.strip())
+        elif isinstance(item, dict):
+            slug = item.get("slug") or item.get("name")
+            if isinstance(slug, str) and slug.strip():
+                labels.append(slug.strip())
+    return list(dict.fromkeys(labels))
 
 
 def listing_rows(payload: Mapping[str, object]) -> list[dict[str, object]]:
@@ -141,7 +165,13 @@ def keyed_assets(payload: Mapping[str, object]) -> list[dict[str, object]]:
     if isinstance(data, dict):
         if "quotes" in data or "symbol" in data:
             return [data]
-        return [row for row in data.values() if isinstance(row, dict)]
+        rows: list[dict[str, object]] = []
+        for value in data.values():
+            if isinstance(value, dict):
+                rows.append(value)
+            elif isinstance(value, list):
+                rows.extend(item for item in value if isinstance(item, dict))
+        return rows
     return []
 
 
@@ -346,6 +376,12 @@ class ParsedDerivatives:
     funding_observations_count: int | None = None
     funding_missing_count: int | None = None
     warnings: list[str] = field(default_factory=list)
+    quote_currency: str = "USD"
+
+
+def _format_quote_amount(amount: float, currency: str) -> str:
+    norm = currency.strip().upper() or "USD"
+    return f"${amount:,.2f}" if norm == "USD" else f"{norm} {amount:,.2f}"
 
 
 DEFAULT_MAX_PRICE_DEVIATION_PCT = 0.05
@@ -452,6 +488,7 @@ def parse_derivatives_pairs(
     *,
     expected_symbol: str | None = None,
     expected_cmc_id: int | None = None,
+    usd_per_quote: float | None = None,
     max_price_deviation_pct: float = DEFAULT_MAX_PRICE_DEVIATION_PCT,
     max_index_basis_abs: float = DEFAULT_MAX_INDEX_BASIS_ABS,
     max_comparability_skew_seconds: float = DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS,
@@ -459,6 +496,7 @@ def parse_derivatives_pairs(
     max_timestamp_skew_minutes: float = DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES,
 ) -> ParsedDerivatives:
     """Parse CMC v5 nested derivatives market-pairs safely without unsafe cross-exchange merges."""
+    target_currency = currency.strip().upper() or "USD"
     data = payload.get("data")
     block: Mapping[str, object]
     if isinstance(data, dict):
@@ -477,6 +515,7 @@ def parse_derivatives_pairs(
             market_pairs=[],
             is_v5_nested=False,
             limitations=["Derivatives payload was empty or malformed."],
+            quote_currency=target_currency,
         )
 
     raw_pairs = block.get("market_pairs")
@@ -518,10 +557,19 @@ def parse_derivatives_pairs(
             market_pairs=[],
             is_v5_nested=False,
             limitations=notes,
+            quote_currency=target_currency,
         )
 
-    target_currency = currency.strip().upper() or "USD"
     norm_symbol = expected_symbol.strip().upper() if expected_symbol else None
+    usd_scale = (
+        1.0 / usd_per_quote
+        if target_currency not in {"USD", "USDT", "USDC"}
+        and usd_per_quote is not None
+        and usd_per_quote > 0.0
+        else None
+    )
+    converted_from_usd = False
+    left_in_usd = False
     seen_keys: set[object] = set()
     observations: list[dict[str, object]] = []
     oi_sum = 0.0
@@ -603,7 +651,21 @@ def parse_derivatives_pairs(
                 continue
 
         quote_entry = _matching_v5_quote(pair.get("quotes"), target_currency)
+        used_usd_fallback = False
+        if not quote_entry and target_currency not in {"USD", "USDT", "USDC"}:
+            quote_entry = _matching_v5_quote(pair.get("quotes"), "USD")
+            if quote_entry:
+                used_usd_fallback = True
         reported_entry = _matching_v5_quote(pair.get("exchange_reported_quotes"), target_currency)
+        if not reported_entry:
+            reported_entry = _matching_v5_quote(pair.get("exchange_reported_quotes"), "USD")
+        if (
+            not reported_entry
+            and isinstance(pair.get("exchange_reported_quotes"), list)
+            and pair["exchange_reported_quotes"]
+            and isinstance(pair["exchange_reported_quotes"][0], dict)
+        ):
+            reported_entry = pair["exchange_reported_quotes"][0]
         quote_sym = quote_entry.get("convert_symbol") or reported_entry.get("convert_symbol")
         settlement_raw = (
             pair.get("settlement_currency")
@@ -664,19 +726,52 @@ def parse_derivatives_pairs(
         if venue_contract_key is not None:
             seen_venue_contracts.add(venue_contract_key)
 
+        reported_sym_raw = reported_entry.get("convert_symbol") or reported_entry.get("symbol")
+        reported_sym = (
+            str(reported_sym_raw).strip().upper()
+            if isinstance(reported_sym_raw, str) and reported_sym_raw.strip()
+            else ""
+        )
+        pair_scale = 1.0
+        pair_quote_currency: str | None = quote_sym if isinstance(quote_sym, str) else None
+        if used_usd_fallback:
+            if usd_scale is not None:
+                pair_scale = usd_scale
+                pair_quote_currency = target_currency
+                converted_from_usd = True
+            else:
+                pair_quote_currency = "USD"
+                left_in_usd = True
+
+        price_from_quote = False
         price = as_float(quote_entry.get("price"))
-        if price is None:
+        if price is not None:
+            price_from_quote = True
+        else:
             price = as_float(reported_entry.get("price"))
         if price is not None and price <= 0.0:
             price = None
+        if price is not None and pair_scale != 1.0:
+            if price_from_quote or reported_sym in {"USD", "USDT", "USDC"}:
+                price = price * pair_scale
+
         volume_24h = as_float(quote_entry.get("volume_24h"))
         if volume_24h is not None and volume_24h < 0.0:
             volume_24h = None
+        if volume_24h is not None and pair_scale != 1.0:
+            volume_24h = volume_24h * pair_scale
+
+        oi_from_quote = False
         open_interest = as_float(quote_entry.get("open_interest"))
-        if open_interest is None:
+        if open_interest is not None:
+            oi_from_quote = True
+        else:
             open_interest = as_float(reported_entry.get("open_interest"))
         if open_interest is not None and open_interest < 0.0:
             open_interest = None
+        if open_interest is not None and pair_scale != 1.0:
+            if oi_from_quote or reported_sym in {"USD", "USDT", "USDC"}:
+                open_interest = open_interest * pair_scale
 
         funding_rate = as_float(reported_entry.get("funding_rate"))
         if funding_rate is None:
@@ -687,6 +782,12 @@ def parse_derivatives_pairs(
         index_price = as_float(reported_entry.get("index_price"))
         if index_price is not None and index_price <= 0.0:
             index_price = None
+        if (
+            index_price is not None
+            and pair_scale != 1.0
+            and reported_sym in {"USD", "USDT", "USDC"}
+        ):
+            index_price = index_price * pair_scale
         index_basis = as_float(reported_entry.get("index_basis"))
         outlier_raw = pair.get("outlier_detected")
         outlier_detected = outlier_raw if isinstance(outlier_raw, bool) else None
@@ -719,7 +820,7 @@ def parse_derivatives_pairs(
                 "exchange_slug": exchange_slug,
                 "market_pair_symbol": pair_symbol,
                 "category": category,
-                "quote_currency": quote_sym if isinstance(quote_sym, str) else None,
+                "quote_currency": pair_quote_currency,
                 "price": price,
                 "volume_24h": volume_24h,
                 "open_interest": open_interest,
@@ -727,6 +828,7 @@ def parse_derivatives_pairs(
                 "index_price": index_price,
                 "index_basis": index_basis,
                 "outlier_detected": outlier_detected,
+                "local_outlier_detected": False,
                 "cmc_source_exclusions": cmc_source_exclusions,
                 "local_exclusions": local_exclusions,
                 "exclusions": [*cmc_source_exclusions, *local_exclusions],
@@ -737,9 +839,12 @@ def parse_derivatives_pairs(
             }
         )
 
+    resolved_quote_currency = (
+        "USD" if (left_in_usd and not converted_from_usd) else target_currency
+    )
     group_medians = _comparable_group_medians(
         observations,
-        target_currency=target_currency,
+        target_currency=resolved_quote_currency,
         max_skew_seconds=max_comparability_skew_seconds,
         min_group_size=min_comparability_group_size,
     )
@@ -779,7 +884,7 @@ def parse_derivatives_pairs(
         ):
             local_ex.append("index_basis_outlier")
 
-        group_key = _comparability_group_key(obs, target_currency)
+        group_key = _comparability_group_key(obs, resolved_quote_currency)
         group_ref = group_medians.get(group_key) if group_key is not None else None
         if (
             not obs_outlier
@@ -798,6 +903,9 @@ def parse_derivatives_pairs(
                 local_ex.append("price_dislocation_outlier")
 
         obs["exclusions"] = list(dict.fromkeys([*cmc_ex, *local_ex]))
+        obs["local_outlier_detected"] = any(
+            tag in local_ex for tag in ("price_dislocation_outlier", "index_basis_outlier")
+        )
         has_zero_oi_flag = "zero_oi_with_positive_volume" in local_ex
         has_spot_flag = "non_derivative_spot_pair" in local_ex
         has_dislocation_flag = any(
@@ -868,6 +976,19 @@ def parse_derivatives_pairs(
             "CoinMarketCap v5 derivatives response returned zero matching base-asset pairs."
         )
     else:
+        if converted_from_usd and usd_per_quote is not None:
+            notes.append(
+                "CoinMarketCap v5 derivatives market pairs returned USD quotes; monetary "
+                f"fields (open interest, volume, price) were converted to "
+                f"{resolved_quote_currency} using 1 {resolved_quote_currency} = "
+                f"${usd_per_quote:,.4f} USD."
+            )
+        elif left_in_usd and not converted_from_usd:
+            notes.append(
+                "CoinMarketCap v5 derivatives market pairs returned USD quotes only and no "
+                f"USD/{target_currency} conversion rate was available; "
+                "monetary metrics remain in USD."
+            )
         if (
             reported_total is not None
             and quote_attributed_excluded == 0
@@ -876,20 +997,21 @@ def parse_derivatives_pairs(
             notes.append(
                 f"Sampled {len(observations)} of {reported_total} reported derivative market "
                 f"pairs (top volume-ranked sample); summed open_interest reflects this sampled "
-                f"subset ({oi_included} non-outlier {target_currency} pairs), not market-wide "
-                "open interest."
+                f"subset ({oi_included} non-outlier {resolved_quote_currency} pairs), "
+                "not market-wide open interest."
             )
         elif oi_included > 0:
             notes.append(
-                f"open_interest sums {oi_included} deduplicated non-outlier {target_currency} "
-                f"pairs out of {len(observations)} parsed pairs."
+                f"open_interest sums {oi_included} deduplicated non-outlier "
+                f"{resolved_quote_currency} pairs out of {len(observations)} parsed pairs."
             )
         if cmc_excluded_pair_count > 0 and oi_included > 0 and cmc_excluded_share_pct is not None:
             notes.append(
                 f"CMC source exclusions decomposition: {clean_pair_count} pair(s) without CMC "
-                f"exclusions contribute ${clean_oi:,.2f}; {cmc_excluded_pair_count} pair(s) "
-                f"carrying CMC source exclusions (e.g. price/volume metadata flags, which do not "
-                f"prove manipulation or invalidate OI) contribute ${cmc_excluded_oi:,.2f} "
+                f"exclusions contribute {_format_quote_amount(clean_oi, resolved_quote_currency)}; "
+                f"{cmc_excluded_pair_count} pair(s) carrying CMC source exclusions (e.g. "
+                "price/volume metadata flags, which do not prove manipulation or invalidate OI) "
+                f"contribute {_format_quote_amount(cmc_excluded_oi, resolved_quote_currency)} "
                 f"({cmc_excluded_share_pct:.2f}% of sampled open_interest)."
             )
             if cmc_excluded_share_pct >= 25.0:
@@ -916,9 +1038,10 @@ def parse_derivatives_pairs(
             )
         if local_dislocation_excluded > 0:
             label = f" ({', '.join(local_outlier_names[:5])})" if local_outlier_names else ""
+            oi_label = _format_quote_amount(locally_excluded_oi, resolved_quote_currency)
             notes.append(
                 f"Excluded {local_dislocation_excluded} CoinTrac price/index-dislocation "
-                f"outlier pair(s){label} (${locally_excluded_oi:,.2f} OI; thresholds: "
+                f"outlier pair(s){label} ({oi_label} OI; thresholds: "
                 f">{max_price_deviation_pct * 100:.1f}% vs comparable peer median within "
                 f"{int(max_comparability_skew_seconds)}s or >{max_index_basis_abs * 100:.1f}% "
                 "perpetual index basis)."
@@ -926,13 +1049,7 @@ def parse_derivatives_pairs(
             warnings.append(
                 f"LOCAL_DERIVATIVE_DISLOCATION_EXCLUDED: {', '.join(local_outlier_names[:5])}"
             )
-        if funding_pair_count > 0:
-            notes.append(
-                "Cross-exchange funding_rate is not aggregated (left null) because CoinMarketCap "
-                "v5 does not expose per-exchange funding intervals; inspect per-pair funding_rate "
-                f"across {funding_pair_count} pair(s) in market_pairs."
-            )
-        else:
+        if funding_pair_count == 0:
             notes.append("No funding_rate values were present in the sampled derivative pairs.")
         notes.append(
             "Asset-level liquidations_24h is unavailable: CoinMarketCap v5 liquidations only "
@@ -1029,9 +1146,44 @@ def parse_derivatives_pairs(
     )
     funding_obs_count = funding_pair_count
     funding_miss_count = max(0, len(observations) - funding_pair_count)
+    weighted_funding = 0.0
+    funding_weight = 0.0
+    unweighted_funding = 0.0
+    unweighted_count = 0
+    for obs in observations:
+        reported_funding = obs.get("funding_rate")
+        if not isinstance(reported_funding, float):
+            continue
+        if obs.get("included_in_open_interest") is not True:
+            continue
+        pair_oi = obs.get("open_interest")
+        if isinstance(pair_oi, float) and pair_oi > 0.0:
+            weighted_funding += reported_funding * pair_oi
+            funding_weight += pair_oi
+        else:
+            unweighted_funding += reported_funding
+            unweighted_count += 1
+    aggregate_funding: float | None
+    if funding_weight > 0.0:
+        aggregate_funding = weighted_funding / funding_weight
+    elif unweighted_count > 0:
+        aggregate_funding = unweighted_funding / unweighted_count
+    else:
+        aggregate_funding = None
+    if aggregate_funding is not None:
+        notes.append(
+            "funding_rate is the open-interest-weighted mean of exchange-reported "
+            "funding rates on pairs included in open interest. Intervals are not "
+            "normalized to 8h, so this is not a single-convention funding rate."
+        )
+    elif funding_obs_count > 0:
+        notes.append(
+            "funding_rate is null because no included open-interest pair carried a "
+            "numeric funding rate. Per-pair funding_rate values remain on market_pairs."
+        )
 
     return ParsedDerivatives(
-        funding_rate=None,
+        funding_rate=aggregate_funding,
         open_interest=oi_sum if oi_included > 0 else None,
         liquidations_24h=None,
         market_pair_count=total_pairs,
@@ -1065,6 +1217,7 @@ def parse_derivatives_pairs(
         funding_observations_count=funding_obs_count,
         funding_missing_count=funding_miss_count,
         warnings=warnings,
+        quote_currency=resolved_quote_currency,
     )
 
 
@@ -1140,6 +1293,8 @@ class ParsedMarketLiquidations:
 def parse_market_wide_liquidations(
     payload: Mapping[str, object],
     currency: str = "USD",
+    *,
+    usd_per_quote: float | None = None,
 ) -> ParsedMarketLiquidations:
     """Parse CMC v5 market-wide liquidation quotes without attributing them to a single asset."""
     target_currency = currency.strip().upper() or "USD"
@@ -1163,17 +1318,29 @@ def parse_market_wide_liquidations(
     total_1h: float | None = None
     total_4h: float | None = None
     last_updated: str | None = None
+    extracted_from_usd = False
 
-    def _extract_block(block: Mapping[str, object]) -> None:
-        nonlocal total_24h, long_24h, short_24h, total_1h, total_4h, last_updated
+    def _extract_block(block: Mapping[str, object], *, force_usd: bool = False) -> None:
+        nonlocal total_24h, long_24h, short_24h, total_1h, total_4h
+        nonlocal last_updated, extracted_from_usd
         if last_updated is None:
             raw_ts = block.get("last_updated") or block.get("timestamp")
             if isinstance(raw_ts, str) and raw_ts.strip():
                 last_updated = raw_ts.strip()
 
         nested_quote = quote_of(block, target_currency)
-        sources: list[Mapping[str, object]] = [nested_quote, block] if nested_quote else [block]
-        for src in sources:
+        sources: list[tuple[Mapping[str, object], bool]] = []
+        if nested_quote:
+            sources.append((nested_quote, force_usd))
+        elif target_currency not in {"USD", "USDT", "USDC"}:
+            usd_nested = quote_of(block, "USD")
+            if usd_nested:
+                sources.append((usd_nested, True))
+            sources.append((block, True))
+        else:
+            sources.append((block, force_usd))
+
+        for src, src_is_usd in sources:
             if total_24h is None:
                 for key in (
                     "total_24h",
@@ -1187,6 +1354,8 @@ def parse_market_wide_liquidations(
                     val = _non_negative_float(src.get(key))
                     if val is not None:
                         total_24h = val
+                        if src_is_usd or key.endswith("_usd"):
+                            extracted_from_usd = True
                         break
             if long_24h is None:
                 for key in (
@@ -1199,6 +1368,8 @@ def parse_market_wide_liquidations(
                     val = _non_negative_float(src.get(key))
                     if val is not None:
                         long_24h = val
+                        if src_is_usd or key.endswith("_usd"):
+                            extracted_from_usd = True
                         break
             if short_24h is None:
                 for key in (
@@ -1211,23 +1382,30 @@ def parse_market_wide_liquidations(
                     val = _non_negative_float(src.get(key))
                     if val is not None:
                         short_24h = val
+                        if src_is_usd or key.endswith("_usd"):
+                            extracted_from_usd = True
                         break
             if total_1h is None:
                 for key in ("total_1h", "liquidations_1h", "total_liquidations_1h"):
                     val = _non_negative_float(src.get(key))
                     if val is not None:
                         total_1h = val
+                        if src_is_usd:
+                            extracted_from_usd = True
                         break
             if total_4h is None:
                 for key in ("total_4h", "liquidations_4h", "total_liquidations_4h"):
                     val = _non_negative_float(src.get(key))
                     if val is not None:
                         total_4h = val
+                        if src_is_usd:
+                            extracted_from_usd = True
                         break
 
     raw_quotes: object = data.get("quotes") if isinstance(data, dict) else data
     if isinstance(raw_quotes, list) and raw_quotes:
         matched_entries: list[Mapping[str, object]] = []
+        used_usd_list_fallback = False
         for entry in raw_quotes:
             if not isinstance(entry, dict):
                 continue
@@ -1237,6 +1415,14 @@ def parse_market_wide_liquidations(
                     matched_entries.append(entry)
             else:
                 matched_entries.append(entry)
+        if not matched_entries and target_currency not in {"USD", "USDT", "USDC"}:
+            for entry in raw_quotes:
+                if not isinstance(entry, dict):
+                    continue
+                sym = entry.get("convert_symbol") or entry.get("quote_currency")
+                if isinstance(sym, str) and sym.strip().upper() == "USD":
+                    matched_entries.append(entry)
+                    used_usd_list_fallback = True
 
         # Prefer explicit interval entries if present (e.g. 1h, 4h, 24h)
         interval_handled = False
@@ -1244,10 +1430,18 @@ def parse_market_wide_liquidations(
             interval = entry.get("interval") or entry.get("period") or entry.get("time_period")
             if isinstance(interval, str):
                 norm_iv = interval.strip().lower()
-                inner = quote_of(entry, target_currency) or entry
+                inner = quote_of(entry, target_currency)
+                inner_is_usd = used_usd_list_fallback
+                if not inner and target_currency not in {"USD", "USDT", "USDC"}:
+                    usd_inner = quote_of(entry, "USD")
+                    if usd_inner:
+                        inner = usd_inner
+                        inner_is_usd = True
+                if not inner:
+                    inner = entry
                 if norm_iv in {"24h", "1d", "daily"}:
                     interval_handled = True
-                    _extract_block(inner)
+                    _extract_block(inner, force_usd=inner_is_usd)
                     if last_updated is None and isinstance(entry.get("timestamp"), str):
                         last_updated = str(entry["timestamp"]).strip()
                 elif norm_iv == "1h" and total_1h is None:
@@ -1257,6 +1451,10 @@ def parse_market_wide_liquidations(
                         or inner.get("total_1h")
                         or inner.get("total_liquidations_usd")
                     )
+                    if total_1h is not None and (
+                        inner_is_usd or inner.get("total_liquidations_usd") is not None
+                    ):
+                        extracted_from_usd = True
                 elif norm_iv == "4h" and total_4h is None:
                     interval_handled = True
                     total_4h = _non_negative_float(
@@ -1264,6 +1462,10 @@ def parse_market_wide_liquidations(
                         or inner.get("total_4h")
                         or inner.get("total_liquidations_usd")
                     )
+                    if total_4h is not None and (
+                        inner_is_usd or inner.get("total_liquidations_usd") is not None
+                    ):
+                        extracted_from_usd = True
 
         if not interval_handled and matched_entries:
             # Take latest entry by timestamp if multiple chronological snapshots exist
@@ -1274,22 +1476,35 @@ def parse_market_wide_liquidations(
                     or datetime.min.replace(tzinfo=UTC)
                 ),
             )
-            _extract_block(ordered[-1])
+            _extract_block(ordered[-1], force_usd=used_usd_list_fallback)
     elif isinstance(raw_quotes, dict) and raw_quotes:
         if target_currency in raw_quotes and isinstance(raw_quotes[target_currency], dict):
             _extract_block(raw_quotes[target_currency])
+        elif (
+            target_currency not in {"USD", "USDT", "USDC"}
+            and "USD" in raw_quotes
+            and isinstance(raw_quotes["USD"], dict)
+        ):
+            _extract_block(raw_quotes["USD"], force_usd=True)
         if isinstance(raw_quotes.get("24h"), dict):
-            _extract_block(raw_quotes["24h"])
+            _extract_block(
+                raw_quotes["24h"],
+                force_usd=target_currency not in {"USD", "USDT", "USDC"},
+            )
         if isinstance(raw_quotes.get("1h"), dict) and total_1h is None:
             total_1h = _non_negative_float(
                 raw_quotes["1h"].get("total") or raw_quotes["1h"].get("total_1h")
             )
+            if total_1h is not None and target_currency not in {"USD", "USDT", "USDC"}:
+                extracted_from_usd = True
         if isinstance(raw_quotes.get("4h"), dict) and total_4h is None:
             total_4h = _non_negative_float(
                 raw_quotes["4h"].get("total") or raw_quotes["4h"].get("total_4h")
             )
+            if total_4h is not None and target_currency not in {"USD", "USDT", "USDC"}:
+                extracted_from_usd = True
         if total_24h is None and long_24h is None and short_24h is None:
-            _extract_block(raw_quotes)
+            _extract_block(raw_quotes, force_usd=target_currency not in {"USD", "USDT", "USDC"})
     elif isinstance(data, dict):
         _extract_block(data)
 
@@ -1309,6 +1524,32 @@ def parse_market_wide_liquidations(
     has_data = any(
         value is not None for value in (total_24h, long_24h, short_24h, total_1h, total_4h)
     )
+    resolved_quote_currency = target_currency
+    if has_data and extracted_from_usd and target_currency not in {"USD", "USDT", "USDC"}:
+        if usd_per_quote is not None and usd_per_quote > 0.0:
+            conv = 1.0 / usd_per_quote
+            if total_24h is not None:
+                total_24h *= conv
+            if long_24h is not None:
+                long_24h *= conv
+            if short_24h is not None:
+                short_24h *= conv
+            if total_1h is not None:
+                total_1h *= conv
+            if total_4h is not None:
+                total_4h *= conv
+            resolved_quote_currency = target_currency
+            notes.append(
+                f"CMC v5 market-wide liquidations returned USD totals; converted to "
+                f"{target_currency} using 1 {target_currency} = ${usd_per_quote:,.4f} USD."
+            )
+        else:
+            resolved_quote_currency = "USD"
+            notes.append(
+                f"CMC v5 market-wide liquidations returned USD totals only and no "
+                f"USD/{target_currency} conversion rate was available; values remain in USD."
+            )
+
     if not has_data:
         notes.append(
             "Market-wide liquidations response contained no extractable finite liquidation metrics."
@@ -1326,7 +1567,7 @@ def parse_market_wide_liquidations(
             )
 
     return ParsedMarketLiquidations(
-        quote_currency=target_currency,
+        quote_currency=resolved_quote_currency,
         total_24h=total_24h,
         long_24h=long_24h,
         short_24h=short_24h,
@@ -1352,9 +1593,20 @@ class ParsedDerivativesVenues:
 def parse_derivatives_exchanges(
     payload: Mapping[str, object],
     currency: str = "USD",
+    *,
+    usd_per_quote: float | None = None,
 ) -> ParsedDerivativesVenues:
     """Parse CMC v5 /v5/exchange/derivatives/list safely with deduplication by exchange ID."""
     target_currency = currency.strip().upper() or "USD"
+    usd_scale = (
+        1.0 / usd_per_quote
+        if target_currency not in {"USD", "USDT", "USDC"}
+        and usd_per_quote is not None
+        and usd_per_quote > 0.0
+        else None
+    )
+    converted_from_usd = False
+    left_in_usd = False
     data = payload.get("data")
     raw_exchanges: object = None
     total_reported: int | None = None
@@ -1379,10 +1631,6 @@ def parse_derivatives_exchanges(
 
     seen_keys: set[object] = set()
     venues: list[dict[str, object]] = []
-    oi_sum = 0.0
-    oi_count = 0
-    vol_sum = 0.0
-    vol_count = 0
 
     for idx, entry in enumerate(raw_exchanges):
         if not isinstance(entry, dict):
@@ -1402,18 +1650,32 @@ def parse_derivatives_exchanges(
         quote_entry: Mapping[str, object] = quote_of(entry, target_currency)
         if not quote_entry:
             quote_entry = _matching_v5_quote(entry.get("quotes"), target_currency)
+        used_usd_fallback = False
+        if not quote_entry and target_currency not in {"USD", "USDT", "USDC"}:
+            quote_entry = quote_of(entry, "USD") or _matching_v5_quote(entry.get("quotes"), "USD")
+            if quote_entry:
+                used_usd_fallback = True
+            elif any(
+                entry.get(key) is not None
+                for key in ("derivative_volume_usd", "open_interest_usd")
+            ):
+                used_usd_fallback = True
 
         vol_24h = _extract_metric(quote_entry, entry, ("derivative_volume_usd", "volume_24h"))
         vol_adj = _extract_metric(quote_entry, entry, ("volume_24h_adjusted",))
         oi = _extract_metric(quote_entry, entry, ("open_interest_usd", "open_interest"))
+        if used_usd_fallback and any(v is not None for v in (vol_24h, vol_adj, oi)):
+            if usd_scale is not None:
+                converted_from_usd = True
+                if vol_24h is not None:
+                    vol_24h *= usd_scale
+                if vol_adj is not None:
+                    vol_adj *= usd_scale
+                if oi is not None:
+                    oi *= usd_scale
+            else:
+                left_in_usd = True
         last_updated = quote_entry.get("last_updated") or entry.get("last_updated")
-
-        if oi is not None:
-            oi_sum += oi
-            oi_count += 1
-        if vol_24h is not None:
-            vol_sum += vol_24h
-            vol_count += 1
 
         venues.append(
             {
@@ -1448,24 +1710,54 @@ def parse_derivatives_exchanges(
             row["rank"] if isinstance(row["rank"], int) else 10**9,
         )
     )
+    selected = venues[:10]
+    selected.sort(key=lambda row: row["rank"] if isinstance(row["rank"], int) else 10**9)
+    sample_oi = [
+        row["open_interest"] for row in selected if isinstance(row["open_interest"], float)
+    ]
+    sample_vol = [
+        row["volume_24h"] for row in selected if isinstance(row["volume_24h"], float)
+    ]
     total_exchanges = total_reported
     notes: list[str] = [
         "derivatives_venues summarizes market-wide derivatives exchanges from "
-        "/v5/exchange/derivatives/list and is not asset-specific."
+        "/v5/exchange/derivatives/list and is not asset-specific.",
+        "The returned venues are the 10 highest reported 24h volumes, shown in "
+        "exchange-rank order. total_open_interest and total_volume_24h sum only "
+        "that sample and can disagree with one asset's market-pair open interest.",
     ]
-    if total_reported is not None and len(venues) < total_reported:
+    if len(venues) > len(selected):
         notes.append(
-            f"Sampled {len(venues)} of {total_reported} derivatives exchanges; venue open "
+            f"Showing {len(selected)} of {len(venues)} parsed derivatives exchanges, "
+            "chosen by reported 24h volume."
+        )
+    if total_reported is not None and len(selected) < total_reported:
+        notes.append(
+            f"Sampled {len(selected)} of {total_reported} derivatives exchanges; venue open "
             "interest and volume sums reflect this sampled subset only."
+        )
+    resolved_quote_currency = (
+        "USD" if (left_in_usd and not converted_from_usd) else target_currency
+    )
+    if converted_from_usd and usd_per_quote is not None:
+        notes.append(
+            f"CMC v5 derivatives exchanges returned USD quotes; venue OI and volume were "
+            f"converted to {resolved_quote_currency} using 1 {resolved_quote_currency} = "
+            f"${usd_per_quote:,.4f} USD."
+        )
+    elif left_in_usd and not converted_from_usd:
+        notes.append(
+            f"CMC v5 derivatives exchanges returned USD quotes only and no "
+            f"USD/{target_currency} conversion rate was available; venue figures remain in USD."
         )
 
     return ParsedDerivativesVenues(
-        quote_currency=target_currency,
+        quote_currency=resolved_quote_currency,
         total_exchanges=total_exchanges,
-        sampled_exchanges=len(venues),
-        total_open_interest=oi_sum if oi_count > 0 else None,
-        total_volume_24h=vol_sum if vol_count > 0 else None,
-        venues=venues[:10],
+        sampled_exchanges=len(selected),
+        total_open_interest=sum(sample_oi) if sample_oi else None,
+        total_volume_24h=sum(sample_vol) if sample_vol else None,
+        venues=selected,
         limitations=notes,
     )
 

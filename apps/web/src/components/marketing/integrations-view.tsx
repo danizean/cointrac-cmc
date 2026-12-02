@@ -336,7 +336,7 @@ export function IntegrationsView() {
           </p>
         </section>
 
-        {/* All 15 MCP Tools Showcase */}
+        {/* All 14 MCP Tools Showcase */}
         <section
           aria-labelledby="integrations-tools-heading"
           className="mt-12 border-t border-border pt-10 sm:mt-16 sm:pt-14"
@@ -351,13 +351,13 @@ export function IntegrationsView() {
                 className="mt-1.5 text-2xl font-semibold tracking-[-0.02em] text-foreground"
               >
                 {locale === "id"
-                  ? "15 Tool MCP dengan outputSchema Terketik"
-                  : "15 Typed MCP Tools with outputSchema"}
+                  ? "14 Tool MCP dengan outputSchema Terketik"
+                  : "14 Typed MCP Tools with outputSchema"}
               </h2>
               <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
                 {locale === "id"
-                  ? "Mencakup 11 tool intelijen pasar CoinMarketCap, 3 tool read-only Hidden Gem berbasis akun, dan 1 tool status kapabilitas tanpa kredit CMC."
-                  : "Includes 11 deterministic market intelligence tools, 3 account-scoped Hidden Gem read tools, and 1 zero-credit platform capability check."}
+                  ? "Mencakup 10 tool intelijen pasar CoinMarketCap, 3 tool read-only Hidden Gem berbasis akun, dan 1 tool status kapabilitas tanpa kredit CMC."
+                  : "Includes 10 deterministic market intelligence tools, 3 account-scoped Hidden Gem read tools, and 1 zero-credit platform capability check."}
               </p>
             </div>
 

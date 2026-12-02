@@ -30,8 +30,8 @@ TIME_SERIES = {
 CORE_PROBES: list[dict[str, Any]] = [
     {"endpoint": "/v1/cryptocurrency/map", "params": {"limit": 5}},
     {"endpoint": "/v2/cryptocurrency/info", "params": {"id": "1,1027"}},
-    {"endpoint": "/v2/cryptocurrency/quotes/latest", "params": {"id": "1,1027,5426"}},
-    {"endpoint": "/v1/cryptocurrency/listings/latest", "params": {"limit": 10}},
+    {"endpoint": "/v3/cryptocurrency/quotes/latest", "params": {"id": "1,1027,5426"}},
+    {"endpoint": "/v3/cryptocurrency/listings/latest", "params": {"limit": 10}},
     {"endpoint": "/v1/global-metrics/quotes/latest", "params": {}},
     {
         "endpoint": "/v1/global-metrics/quotes/historical",

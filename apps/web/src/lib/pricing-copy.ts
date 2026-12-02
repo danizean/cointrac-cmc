@@ -1,7 +1,7 @@
 import type { Locale } from "./i18n";
 
 export interface PricingPlan {
-  id: "free" | "pro" | "scale";
+  id: "free" | "basic" | "standard" | "pro";
   name: string;
   badge: string;
   price: string;
@@ -12,6 +12,7 @@ export interface PricingPlan {
   ctaHref: string;
   highlighted?: boolean;
   comingSoon?: boolean;
+  checkout?: boolean;
 }
 
 export interface PricingFaqItem {
@@ -47,7 +48,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
   en: {
     eyebrow: "Transparent Pricing & Quotas",
     title: "Free while in beta. Clear limits and zero hidden credit traps.",
-    lede: "Every verified account includes REST API keys, Streamable HTTP MCP access (15 tools, 6 resources, 3 prompts), and audited EvidenceEnvelope logs.",
+    lede: "Every verified account includes 10 intelligence REST endpoints, Hidden Gem Discovery, Streamable HTTP MCP access (14 tools, 6 resources, 3 prompts), and audited EvidenceEnvelope logs.",
     freeBanner:
       "Currently free to use — no paid checkout or credit card is required. Cached hits spend 0 CoinTrac credits.",
     plansHeading: "CoinTrac Plans",
@@ -63,8 +64,8 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Up to 5 active API keys per account",
           "60 requests / minute per active key",
-          "11 core intelligence REST endpoints + Hidden Gem Discovery + /v1/capabilities",
-          "15 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
+          "10 core intelligence REST endpoints + Hidden Gem Discovery + /v1/capabilities",
+          "14 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
           "Hidden Gem V1.2 scoring (Momentum, Tradeability, Risk + Decision Bands)",
           "CoinTrac AI Analyst (evidence-grounded daily allowance)",
           "0 credits billed on CoinTrac response cache hits",
@@ -76,38 +77,20 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       },
       {
         id: "pro",
-        name: "Pro Team",
+        name: "Paid & Team Plans",
         badge: "Coming soon",
-        price: "$49",
-        period: "/ month (planned)",
+        price: "Coming soon",
+        period: "",
         description:
-          "Reserved for teams needing higher sustained burst throughput, longer audit retention, and priority Hidden Gem refresh intervals.",
+          "Paid monthly scan quotas and team throughput tiers are temporarily hidden while the Free Developer tier remains active.",
         features: [
-          "Higher active API key limits & workspace roles",
-          "Dedicated rate limits above 60 req/min",
-          "Extended historical evidence retention",
-          "Priority scan scheduling queue",
+          "Same 10 intelligence REST endpoints and 14 MCP tools",
+          "Higher monthly Hidden Gem scan and burst allowances",
+          "Extended audit retention and team workspace controls",
+          "Paid checkout will open in a later release",
         ],
         ctaLabel: "Planned — free tier covers beta",
         ctaHref: "/signup",
-        comingSoon: true,
-      },
-      {
-        id: "scale",
-        name: "Scale / Dedicated",
-        badge: "Coming soon",
-        price: "$99",
-        period: "/ month (planned)",
-        description:
-          "Reserved for production agent fleets requiring custom SLA, higher concurrency, and dedicated upstream CoinMarketCap quota routing.",
-        features: [
-          "Dedicated tenant isolation & custom throughput",
-          "Custom retention and export webhooks",
-          "Enterprise OAuth & audit log streaming",
-          "Direct engineering support channel",
-        ],
-        ctaLabel: "Planned — contact via email",
-        ctaHref: "mailto:support@cointrac.xyz",
         comingSoon: true,
       },
     ],
@@ -145,7 +128,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       {
         question: "Do I need a credit card to use CoinTrac right now?",
         answer:
-          "No. CoinTrac is currently free to use with no paid checkout active. Sign up with your email to generate up to 5 active API keys.",
+          "No. CoinTrac is free to use right now with no paid checkout or credit card required. Register with your email to generate up to 5 active API keys.",
       },
       {
         question: "Do cached tool calls count against credits?",
@@ -166,10 +149,10 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
   },
   id: {
     eyebrow: "Harga & Kuota Transparan",
-    title: "Gratis selama beta. Batas jelas tanpa jebakan kredit tersembunyi.",
-    lede: "Setiap akun terverifikasi mencakup API key REST, akses MCP Streamable HTTP (15 tool, 6 resource, 3 prompt), serta log audit EvidenceEnvelope.",
+    title: "Gratis selama masa beta. Batas jelas tanpa jebakan kredit.",
+    lede: "Setiap akun terverifikasi langsung memperoleh akses 10 endpoint REST intelijen, Hidden Gem Discovery, server MCP (14 tool, 6 resource, 3 prompt), serta bukti EvidenceEnvelope yang teraudit.",
     freeBanner:
-      "Saat ini gratis digunakan — tidak ada checkout berbayar atau kartu kredit yang dibutuhkan. Cache hit memakan 0 kredit CoinTrac.",
+      "Saat ini gratis digunakan — tidak ada checkout berbayar atau kartu kredit yang dibutuhkan. Hit cache memakai 0 kredit CoinTrac.",
     plansHeading: "Paket CoinTrac",
     plans: [
       {
@@ -183,8 +166,8 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Hingga 5 API key aktif per akun",
           "60 request / menit per kunci aktif",
-          "11 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
-          "15 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
+          "10 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
+          "14 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
           "Skoring Hidden Gem V1.2 (Momentum, Tradeability, Risk + Decision Band)",
           "CoinTrac AI Analyst (kuota harian berbasis bukti)",
           "0 kredit terpakai saat mengenai cache respons CoinTrac",
@@ -196,38 +179,20 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       },
       {
         id: "pro",
-        name: "Pro Team",
+        name: "Paket Berbayar & Tim",
         badge: "Segera hadir",
-        price: "$49",
-        period: "/ bulan (rencana)",
+        price: "Segera hadir",
+        period: "",
         description:
-          "Disiapkan untuk tim yang membutuhkan kapasitas burst lebih tinggi, retensi audit lebih panjang, dan antrean refresh Hidden Gem prioritas.",
+          "Paket kuota scan bulanan dan kapasitas tim disembunyikan sementara selagi paket Free Developer aktif digunakan.",
         features: [
-          "Batas kunci API aktif lebih besar & peran tim",
-          "Batas laju khusus di atas 60 req/menit",
-          "Retensi riwayat bukti lebih panjang",
-          "Antrean penjadwalan scan prioritas",
+          "10 endpoint REST intelijen dan 14 tool MCP yang sama",
+          "Kuota scan Hidden Gem bulanan dan burst lebih tinggi",
+          "Retensi audit lebih panjang dan kontrol workspace tim",
+          "Checkout berbayar akan dibuka pada rilis berikutnya",
         ],
         ctaLabel: "Segera hadir — paket gratis aktif saat beta",
         ctaHref: "/signup",
-        comingSoon: true,
-      },
-      {
-        id: "scale",
-        name: "Scale / Dedicated",
-        badge: "Segera hadir",
-        price: "$99",
-        period: "/ bulan (rencana)",
-        description:
-          "Disiapkan untuk armada agen produksi dengan kebutuhan SLA khusus, konkurensi tinggi, dan routing kuota CoinMarketCap terdedikasi.",
-        features: [
-          "Isolasi tenant terdedikasi & throughput kustom",
-          "Retensi kustom dan webhook ekspor",
-          "OAuth enterprise & streaming log audit",
-          "Saluran dukungan engineering langsung",
-        ],
-        ctaLabel: "Segera hadir — hubungi email tim",
-        ctaHref: "mailto:support@cointrac.xyz",
         comingSoon: true,
       },
     ],
@@ -265,7 +230,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       {
         question: "Apakah saya butuh kartu kredit untuk memakai CoinTrac sekarang?",
         answer:
-          "Tidak. CoinTrac gratis digunakan saat ini dan tidak ada checkout berbayar yang aktif. Daftar dengan email Anda untuk membuat hingga 5 API key aktif.",
+          "Tidak. CoinTrac gratis digunakan saat ini tanpa checkout berbayar maupun kartu kredit. Daftar dengan email Anda untuk membuat hingga 5 API key aktif.",
       },
       {
         question: "Apakah panggilan tool yang terkena cache memotong kredit?",

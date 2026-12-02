@@ -35,6 +35,12 @@ export function validateToolInput(
     const symbol = typeof params.symbol === "string" ? params.symbol.trim() : "";
     if (!symbol) return "Enter an asset symbol.";
   }
+  if (tool === "get_historical_performance" && params.count !== undefined) {
+    const count = Number(params.count);
+    if (!Number.isInteger(count) || count < 5 || count > 90) {
+      return "Select between 5 and 90 daily candles.";
+    }
+  }
   if (tool === "analyze_sector_rotation" && Array.isArray(params.sectors) && params.sectors.length === 0) {
     return "Select at least one sector.";
   }

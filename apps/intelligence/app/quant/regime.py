@@ -122,8 +122,15 @@ def classify_regime(
             f"7d Fear & Greed shifted sharply ({fear_greed_change_7d:+.1f} pts), "
             "indicating rapid multi-day sentiment transition."
         )
+    comparable_mcap_7d = None if has_skewed_history else total_mcap_change_7d_pct
     if total_mcap_change_7d_pct is not None:
-        notes.append(f"7d total market-cap trend is {total_mcap_change_7d_pct:+.2f}%.")
+        if has_skewed_history:
+            notes.append(
+                f"7d total market-cap trend is {total_mcap_change_7d_pct:+.2f}% on a "
+                "skewed historical clock and is not used as a conflicting signal."
+            )
+        else:
+            notes.append(f"7d total market-cap trend is {total_mcap_change_7d_pct:+.2f}%.")
 
     # 1. Structural stress (mcap <= -2% or breadth <= 30%) cannot be erased by positive sentiment
     if structural_stress:
@@ -139,9 +146,9 @@ def classify_regime(
                 f"Top-50 breadth ({effective_breadth:.1f}%) is positive despite "
                 "market-cap drawdown."
             )
-        if total_mcap_change_7d_pct is not None and total_mcap_change_7d_pct > 0.0:
+        if comparable_mcap_7d is not None and comparable_mcap_7d > 0.0:
             conflicts.append(
-                f"7d total market cap remains positive ({total_mcap_change_7d_pct:+.2f}%) "
+                f"7d total market cap remains positive ({comparable_mcap_7d:+.2f}%) "
                 "despite 24h structural stress."
             )
         if (

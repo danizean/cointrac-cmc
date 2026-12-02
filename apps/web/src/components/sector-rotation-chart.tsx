@@ -62,10 +62,12 @@ export function SectorRotationChart({ sectors }: SectorRotationChartProps) {
             <span className="h-2.5 w-2.5 rounded-full bg-positive" />
             {t.overview.positive}
           </span>
-          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <span className="h-2.5 w-2.5 rounded-full bg-accent" />
-            {t.overview.rwaSpotlight}
-          </span>
+          {rwa ? (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <span className="h-2.5 w-2.5 rounded-full bg-accent" />
+              {t.overview.rwaSpotlight}
+            </span>
+          ) : null}
           <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
             <span className="h-2.5 w-2.5 rounded-full bg-destructive" />
             {t.overview.negative}

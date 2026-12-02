@@ -3,11 +3,11 @@
 from datetime import UTC, datetime
 
 from app.quant.dex_profile import (
+    bind_platforms,
     contracts_from_info,
     parse_security,
     parse_top_pool,
     platform_index,
-    bind_platforms,
     security_block_reason,
 )
 from app.quant.hidden_gems import FilterPreset, SnapshotInput, evaluate_hard_gates

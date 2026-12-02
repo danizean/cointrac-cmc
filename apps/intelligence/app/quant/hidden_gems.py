@@ -15,7 +15,7 @@ from statistics import median
 from typing import Literal
 
 from app.quant.metrics import volume_to_mcap
-from app.quant.screening import classify_stablecoin
+from app.quant.screening import classify_asset_universe, classify_stablecoin
 
 HIDDEN_GEM_SCORE_VERSION = "v1.3.1"
 
@@ -44,11 +44,28 @@ ConfidenceLevel = Literal["HIGH", "MEDIUM", "LOW", "INSUFFICIENT"]
 DecisionBand = Literal[
     "QUALIFIED_CANDIDATE",
     "LIQUIDITY_RESTRICTED",
+    "EXTENDED_REJECTED",
+    "POLICY_REJECTED",
     "HIGH_RISK_CANDIDATE",
     "DEVELOPING_CANDIDATE",
     "LOW_MOMENTUM",
     "INSUFFICIENT_DATA",
 ]
+_LIQUIDITY_REJECTION_CODES = frozenset(
+    {
+        "LOW_VOLUME_24H",
+        "LOW_TURNOVER_RATIO",
+        "MARKET_CAP_OUT_OF_RANGE",
+        "MISSING_CORE_QUOTE",
+    }
+)
+_ANTI_CHASE_REJECTION_CODES = frozenset({"EARLY_24H_CEILING", "EARLY_7D_CEILING"})
+_ELIGIBILITY_RANK = {
+    "ELIGIBLE": 0,
+    "WATCH": 1,
+    "INSUFFICIENT_DATA": 2,
+    "REJECTED": 3,
+}
 
 EXCLUDED_ASSET_TAGS: frozenset[str] = frozenset(
     {"wrapped-tokens", "leveraged-tokens", "synthetic-assets"}
@@ -145,7 +162,7 @@ class SnapshotInput:
     dex_security_block: str | None = None
     dex_pool_liquidity_usd: float | None = None
     dex_sell_tax_pct: float | None = None
-    source_endpoint: str = "/v1/cryptocurrency/listings/latest"
+    source_endpoint: str = "/v3/cryptocurrency/listings/latest"
 
 
 @dataclass(frozen=True)
@@ -286,12 +303,37 @@ def _component_subscore(
     return round(max(0.0, min(100.0, weighted_sum / weight_total)), 2)
 
 
+def normalize_score_version(value: str | None) -> str | None:
+    """Accept the stored version or the legacy hg- prefix used in old schema examples."""
+    if value is None:
+        return None
+    text = value.strip()
+    if text.lower().startswith("hg-"):
+        text = text[3:]
+    return text or None
+
+
+def candidate_list_sort_key(row: Mapping[str, object]) -> tuple[int, int, float, str]:
+    """ELIGIBLE before WATCH before INSUFFICIENT_DATA before REJECTED, then score descending."""
+    status = str(row.get("eligibility_status") or "")
+    rank = _ELIGIBILITY_RANK.get(status, 9)
+    raw = row.get("adjusted_score")
+    score = float(raw) if isinstance(raw, (int, float)) and math.isfinite(float(raw)) else None
+    return (
+        rank,
+        0 if score is not None else 1,
+        -(score if score is not None else 0.0),
+        str(row.get("id") or ""),
+    )
+
+
 def derive_dimension_scores(
     components: Mapping[str, object] | dict[str, ComponentEval],
     *,
     penalties: Sequence[object] = (),
     eligibility_status: str = "WATCH",
     valid_weight_coverage: float = 1.0,
+    rejection_codes: Sequence[str] = (),
 ) -> tuple[float | None, float | None, float | None, DecisionBand]:
     """Derive separate momentum, tradeability, risk (0=safe,100=risky), and decision_band."""
     momentum_score = _component_subscore(components, _MOMENTUM_SUBKEYS)
@@ -318,8 +360,20 @@ def derive_dimension_scores(
         or tradeability_score is None
     ):
         band: DecisionBand = "INSUFFICIENT_DATA"
-    elif eligibility_status == "REJECTED" or tradeability_score < 50.0:
-        band = "LIQUIDITY_RESTRICTED"
+    elif eligibility_status == "REJECTED" or (
+        tradeability_score is not None and tradeability_score < 50.0
+    ):
+        codes = {str(code) for code in rejection_codes}
+        liquidity_hit = bool(codes & _LIQUIDITY_REJECTION_CODES) or (
+            tradeability_score is not None and tradeability_score < 50.0
+        )
+        chase_hit = bool(codes & _ANTI_CHASE_REJECTION_CODES)
+        if chase_hit and not liquidity_hit:
+            band = "EXTENDED_REJECTED"
+        elif liquidity_hit:
+            band = "LIQUIDITY_RESTRICTED"
+        else:
+            band = "POLICY_REJECTED"
     elif risk_score is not None and risk_score >= 60.0:
         band = "HIGH_RISK_CANDIDATE"
     elif momentum_score >= 65.0 and tradeability_score >= 55.0:
@@ -626,6 +680,13 @@ def _is_excluded_asset(asset: SnapshotInput) -> str | None:
         return f"identity_status={asset.identity_status}"
     if classify_stablecoin(asset.tags) == "verified_stablecoin":
         return "verified_stablecoin"
+    universe_class = classify_asset_universe(
+        list(asset.tags),
+        symbol=asset.symbol,
+        name=asset.name,
+    )
+    if universe_class in {"tokenized_equity_rwa", "leveraged_token"}:
+        return universe_class
     normalized = {tag.strip().lower() for tag in asset.tags if tag.strip()}
     hit = normalized & EXCLUDED_ASSET_TAGS
     if hit:
@@ -1378,6 +1439,7 @@ def score_candidate(
         penalties=scaled_penalties,
         eligibility_status=eligibility,
         valid_weight_coverage=round(coverage, 4),
+        rejection_codes=tuple(reason.code for reason in rejections),
     )
 
     return ScoredCandidate(
@@ -1428,14 +1490,22 @@ def build_deterministic_explanation(
         if not eid or not interp:
             continue
         item = {"claim": interp, "evidence_id": eid}
-        if ev_type == "RISK":
-            risks.append({"risk": interp, "evidence_id": eid})
         if direction == "POSITIVE":
             positive.append(item)
             if len(why) < 3:
                 why.append(item)
         elif direction == "NEGATIVE":
             negative.append(item)
+        if ev_type == "RISK" and direction != "POSITIVE":
+            risks.append({"risk": interp, "evidence_id": eid})
+
+    for reason in candidate.rejection_reasons:
+        negative.append(
+            {
+                "claim": reason.reason,
+                "evidence_id": f"rejection:{reason.code}",
+            }
+        )
 
     score_text = (
         f"{candidate.adjusted_score:.1f}/100"

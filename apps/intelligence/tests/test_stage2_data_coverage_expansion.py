@@ -59,7 +59,7 @@ LIQUIDATIONS = "/v5/derivatives/liquidations/quotes/latest"
 DERIVS_EXCHANGES = "/v5/exchange/derivatives/list"
 RWA_LIST = "/v5/real-world-assets/assets/list"
 RWA_MAP = "/v5/real-world-assets/map"
-LISTINGS = "/v1/cryptocurrency/listings/latest"
+LISTINGS = "/v3/cryptocurrency/listings/latest"
 
 
 class MemorySnapshotStore:
