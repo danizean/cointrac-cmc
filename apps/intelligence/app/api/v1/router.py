@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from app.api.deps import AuthContext, require_api_key
 from app.schemas.envelope import EvidenceEnvelope
 from app.schemas.tools import (
+    AltcoinSeasonData,
     AnalyzeAssetData,
     AnalyzeAssetInput,
     AnalyzeMomentumData,
@@ -202,6 +203,32 @@ async def regime(
         "analyze_market_regime",
         auth,
         workflows.analyze_market_regime(override_cmc_key=auth.byok, quote_currency=quote_currency),
+        background,
+    )
+
+
+@router.get(
+    "/altcoin-season",
+    summary="Altcoin Season Index",
+    description=(
+        "Share of the 50 largest eligible alts whose CoinMarketCap "
+        "percent_change_90d is strictly above Bitcoin. Excludes verified stablecoins, "
+        "wrapped assets, tokenized equities, and leveraged tokens. Index >= 75 is "
+        "altcoin season and index <= 25 is bitcoin season. 7d and 30d breadth use the same cohort."
+    ),
+)
+async def altcoin_season(
+    background: BackgroundTasks,
+    quote_currency: str = Depends(_quote_param),
+    auth: AuthContext = Depends(require_api_key),
+) -> EvidenceEnvelope[AltcoinSeasonData]:
+    return await _call(
+        "get_altcoin_season_index",
+        auth,
+        workflows.get_altcoin_season_index(
+            override_cmc_key=auth.byok,
+            quote_currency=quote_currency,
+        ),
         background,
     )
 

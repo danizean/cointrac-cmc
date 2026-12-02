@@ -645,7 +645,7 @@ async def test_12_and_14_historical_performance_uses_warehouse_after_30_days_and
     await _seed_warehouse_series(close_store, 1, 30, base_price=85000.0, step_wave=0.02)
 
     with respx.mock(assert_all_called=False) as router:
-        router.get(f"{BASE}/v2/cryptocurrency/ohlcv/historical").mock(
+        router.get(f"{BASE}/v5/cryptocurrency/ohlcv/historical").mock(
             return_value=httpx.Response(403, json={"status": {"error_code": 1006}})
         )
         async with CMCClient(
@@ -703,7 +703,7 @@ async def test_13_historical_performance_keeps_fallback_before_30_days() -> None
     await _seed_warehouse_series(close_store, 1, 29, base_price=85000.0, step_wave=0.02)
 
     with respx.mock(assert_all_called=False) as router:
-        router.get(f"{BASE}/v2/cryptocurrency/ohlcv/historical").mock(
+        router.get(f"{BASE}/v5/cryptocurrency/ohlcv/historical").mock(
             return_value=httpx.Response(403, json={"status": {"error_code": 1006}})
         )
         async with CMCClient(

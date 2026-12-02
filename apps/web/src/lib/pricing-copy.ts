@@ -47,7 +47,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
   en: {
     eyebrow: "Transparent Pricing & Quotas",
     title: "Free while in beta. Clear limits and zero hidden credit traps.",
-    lede: "Every verified account includes REST API keys, Streamable HTTP MCP access (14 tools, 6 resources, 3 prompts), and audited EvidenceEnvelope logs.",
+    lede: "Every verified account includes REST API keys, Streamable HTTP MCP access (15 tools, 6 resources, 3 prompts), and audited EvidenceEnvelope logs.",
     freeBanner:
       "Currently free to use — no paid checkout or credit card is required. Cached hits spend 0 CoinTrac credits.",
     plansHeading: "CoinTrac Plans",
@@ -63,8 +63,8 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Up to 5 active API keys per account",
           "60 requests / minute per active key",
-          "10 core intelligence REST endpoints + Hidden Gem V1.2 + /v1/capabilities",
-          "14 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
+          "11 core intelligence REST endpoints + Hidden Gem Discovery + /v1/capabilities",
+          "15 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
           "Hidden Gem V1.2 scoring (Momentum, Tradeability, Risk + Decision Bands)",
           "CoinTrac AI Analyst (evidence-grounded daily allowance)",
           "0 credits billed on CoinTrac response cache hits",
@@ -137,7 +137,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
     byokEyebrow: "Upstream CMC Limits & BYOK",
     byokTitle: "Need 365-day historical OHLCV, beta, or v5 derivatives?",
     byokBody:
-      "CoinMarketCap restricts /v2/cryptocurrency/ohlcv/historical and certain derivatives endpoints on Basic and Startup keys. On those tiers, get_historical_performance returns TIER_RESTRICTED with null risk metrics and analyze_derivatives falls back transparently to a spot-stress proxy. Pass your own higher-tier CoinMarketCap key in memory via x-cmc-api-key (BYOK) in the Playground or REST calls.",
+      "Basic and Startup may call /v5/cryptocurrency/ohlcv/historical (daily candles, USD convert_id 2781) and /v1/k-line/candles. get_historical_performance uses the id-based v5 series. A live HTTP 403 still returns TIER_RESTRICTED with null risk metrics, and analyze_derivatives can fall back to a spot-stress proxy. Trending and listings/new stay Startup-only.",
     byokPlaygroundCta: "Test BYOK in Playground",
     byokDocsCta: "Read auth & tier docs",
     faqTitle: "Pricing & quota questions",
@@ -167,7 +167,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
   id: {
     eyebrow: "Harga & Kuota Transparan",
     title: "Gratis selama beta. Batas jelas tanpa jebakan kredit tersembunyi.",
-    lede: "Setiap akun terverifikasi mencakup API key REST, akses MCP Streamable HTTP (14 tool, 6 resource, 3 prompt), serta log audit EvidenceEnvelope.",
+    lede: "Setiap akun terverifikasi mencakup API key REST, akses MCP Streamable HTTP (15 tool, 6 resource, 3 prompt), serta log audit EvidenceEnvelope.",
     freeBanner:
       "Saat ini gratis digunakan — tidak ada checkout berbayar atau kartu kredit yang dibutuhkan. Cache hit memakan 0 kredit CoinTrac.",
     plansHeading: "Paket CoinTrac",
@@ -183,8 +183,8 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
         features: [
           "Hingga 5 API key aktif per akun",
           "60 request / menit per kunci aktif",
-          "10 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
-          "14 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
+          "11 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
+          "15 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
           "Skoring Hidden Gem V1.2 (Momentum, Tradeability, Risk + Decision Band)",
           "CoinTrac AI Analyst (kuota harian berbasis bukti)",
           "0 kredit terpakai saat mengenai cache respons CoinTrac",
@@ -257,7 +257,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
     byokEyebrow: "Batas Tier CMC & BYOK",
     byokTitle: "Butuh data OHLCV historis 365 hari, beta, atau derivatif v5?",
     byokBody:
-      "CoinMarketCap membatasi endpoint /v2/cryptocurrency/ohlcv/historical dan beberapa data derivatif pada tier Basic dan Startup. Pada tier tersebut, get_historical_performance mengembalikan TIER_RESTRICTED dengan metrik risiko null dan analyze_derivatives beralih jujur ke proxy spot-stress. Kirimkan kunci CMC tier lebih tinggi di memori melalui header x-cmc-api-key (BYOK) lewat Playground maupun request REST.",
+      "Basic dan Startup boleh memanggil /v5/cryptocurrency/ohlcv/historical (candle harian, convert_id USD 2781) dan /v1/k-line/candles. get_historical_performance memakai seri v5 berbasis id. HTTP 403 yang benar tetap mengembalikan TIER_RESTRICTED dengan metrik risiko null, dan analyze_derivatives bisa jatuh ke proxy spot-stress. Trending dan listings/new tetap khusus Startup.",
     byokPlaygroundCta: "Uji BYOK di Playground",
     byokDocsCta: "Baca panduan auth & tier",
     faqTitle: "Pertanyaan soal harga & kuota",

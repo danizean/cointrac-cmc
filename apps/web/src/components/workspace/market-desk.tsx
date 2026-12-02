@@ -10,7 +10,7 @@ import type { EvidenceEnvelope, ToolName } from "@/lib/types";
 import { NAV_LABELS, workspaceCopy } from "@/lib/workspace-copy";
 import { DeskHeaderActions, DeskResultArea, type DeskError } from "./desk-chrome";
 
-type MarketViewMode = "both" | "overview" | "regime";
+type MarketViewMode = "both" | "overview" | "regime" | "altseason";
 
 const MODE_OPTIONS: {
   id: MarketViewMode;
@@ -20,9 +20,15 @@ const MODE_OPTIONS: {
 }[] = [
   {
     id: "both",
-    labelEn: "Overview + Regime",
-    labelId: "Ringkasan + Kondisi Pasar",
-    tools: ["get_market_overview", "analyze_market_regime"],
+    labelEn: "Full desk",
+    labelId: "Meja lengkap",
+    tools: ["get_market_overview", "analyze_market_regime", "get_altcoin_season_index"],
+  },
+  {
+    id: "altseason",
+    labelEn: "Altcoin Season",
+    labelId: "Musim Altcoin",
+    tools: ["get_altcoin_season_index"],
   },
   {
     id: "overview",

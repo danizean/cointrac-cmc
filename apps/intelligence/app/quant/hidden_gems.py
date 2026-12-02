@@ -17,7 +17,7 @@ from typing import Literal
 from app.quant.metrics import volume_to_mcap
 from app.quant.screening import classify_stablecoin
 
-HIDDEN_GEM_SCORE_VERSION = "v1.3.0"
+HIDDEN_GEM_SCORE_VERSION = "v1.3.1"
 
 DiscoveryTrack = Literal["EARLY", "CONFIRMED"]
 TradingHorizon = Literal["SHORT_TERM", "SWING"]
@@ -54,6 +54,9 @@ EXCLUDED_ASSET_TAGS: frozenset[str] = frozenset(
     {"wrapped-tokens", "leveraged-tokens", "synthetic-assets"}
 )
 MIN_VALID_WEIGHT_COVERAGE = 0.60
+# CMC funding_rate is a per-interval ratio (0.0001 = 0.01% per 8h), not a percent.
+# 0.10% per 8h is a crowded-funding threshold. The previous 0.05 gate was 5% and did not fire.
+ELEVATED_FUNDING_RATE_ABS = 0.001
 MIN_BENCHMARK_MCAP_USD = 5_000_000.0
 MIN_BENCHMARK_VOL_USD = 500_000.0
 
@@ -139,6 +142,9 @@ class SnapshotInput:
     funding_rate_8h: float | None = None
     critical_anomaly_flag: bool = False
     critical_anomaly_reason: str | None = None
+    dex_security_block: str | None = None
+    dex_pool_liquidity_usd: float | None = None
+    dex_sell_tax_pct: float | None = None
     source_endpoint: str = "/v1/cryptocurrency/listings/latest"
 
 
@@ -503,19 +509,29 @@ def _adx_last(bars: Sequence[OhlcvBar], period: int = 14) -> float | None:
     return adx
 
 
-def _daily_log_sigma(closes: Sequence[float]) -> float | None:
-    recent = closes[-31:]
+def _daily_log_sigma(bars: Sequence[OhlcvBar]) -> float | None:
+    """Sample std of one-day log returns. A gap outside 20–28h is not a daily return."""
+    ordered = sorted(
+        (bar for bar in bars if math.isfinite(bar.close) and bar.close > 0.0),
+        key=lambda bar: bar.timestamp,
+    )
+    recent = ordered[-31:]
     if len(recent) < 15:
         return None
-    rets = [
-        math.log(recent[idx] / recent[idx - 1])
-        for idx in range(1, len(recent))
-        if recent[idx] > 0.0 and recent[idx - 1] > 0.0
-    ]
+    rets: list[float] = []
+    for prev, cur in zip(recent, recent[1:]):
+        gap_seconds = (cur.timestamp - prev.timestamp).total_seconds()
+        if gap_seconds < 20 * 3600 or gap_seconds > 28 * 3600:
+            continue
+        if prev.close <= 0.0 or cur.close <= 0.0:
+            continue
+        rets.append(math.log(cur.close / prev.close))
     if len(rets) < 14:
         return None
     mean_r = sum(rets) / len(rets)
     var = sum((r - mean_r) ** 2 for r in rets) / (len(rets) - 1)
+    if not math.isfinite(var) or var < 0.0:
+        return None
     return math.sqrt(var)
 
 
@@ -535,7 +551,7 @@ def compute_historical_indicators(
         if bar.volume is not None and math.isfinite(bar.volume) and bar.volume > 0.0
     ]
     vol_median_30d = float(median(vols)) if len(vols) >= 14 else None
-    sigma_daily = _daily_log_sigma(closes)
+    sigma_daily = _daily_log_sigma(ordered_daily)
     ann_vol = sigma_daily * math.sqrt(365.0) if sigma_daily is not None else None
     ema_20 = _ema_last(closes, 20)
     ema_50 = _ema_last(closes, 50)
@@ -820,6 +836,14 @@ def evaluate_hard_gates(
                 asset.critical_anomaly_reason or "Critical anomaly / data integrity failure.",
             )
         )
+    if asset.dex_security_block:
+        rejections.append(
+            RejectionReason(
+                "RISK",
+                "DEX_SECURITY_RISK",
+                asset.dex_security_block,
+            )
+        )
     return rejections, partial_age
 
 
@@ -1016,13 +1040,17 @@ def _score_risk_and_extension(
         and hist.daily_sigma_30d > 0.0
         and asset.return_24h is not None
     ):
-        z_ret = (asset.return_24h / 100.0) / hist.daily_sigma_30d
-        if z_ret > ext_threshold:
+        gross_24h = 1.0 + (asset.return_24h / 100.0)
+        if gross_24h <= 0.0:
+            z_ret = None
+        else:
+            z_ret = math.log(gross_24h) / hist.daily_sigma_30d
+        if z_ret is not None and z_ret > ext_threshold:
             penalties.append(
                 PenaltyItem(
                     "RETURN_Z_EXTENSION_RISK",
                     8.0,
-                    f"24h return z-score {z_ret:.2f} exceeds {ext_threshold:.1f} sigma.",
+                    f"24h log-return z-score {z_ret:.2f} exceeds {ext_threshold:.1f} daily sigma.",
                 )
             )
             score = 45.0
@@ -1030,9 +1058,16 @@ def _score_risk_and_extension(
             EvidenceObservation(
                 "RISK",
                 "return_sigma_extension",
-                round(z_ret, 3),
-                f"Close-based 24h extension Z={z_ret:.2f} (30d daily sigma, sqrt(365) basis).",
-                "NEGATIVE" if z_ret > ext_threshold else "POSITIVE",
+                None if z_ret is None else round(z_ret, 3),
+                (
+                    "24h simple return is at or below -100%, so a log-return z-score is undefined."
+                    if z_ret is None
+                    else (
+                        f"24h log-return Z={z_ret:.2f} versus the sample std of consecutive "
+                        "daily log returns. This sigma is not annualized."
+                    )
+                ),
+                "NEGATIVE" if z_ret is not None and z_ret > ext_threshold else "POSITIVE",
                 "quotes_historical",
                 "PARTIAL",
             )
@@ -1119,6 +1154,30 @@ def score_candidate(
             mq_status,
         )
     )
+    if asset.dex_pool_liquidity_usd is not None:
+        observations.append(
+            EvidenceObservation(
+                "LIQUIDITY",
+                "dex_pool_liquidity_usd",
+                round(asset.dex_pool_liquidity_usd, 2),
+                "Largest DEX pool liquidity in USD from /v1/dex/token/pools.",
+                "NEUTRAL",
+                "/v1/dex/token/pools",
+                "VALID",
+            )
+        )
+    if asset.dex_sell_tax_pct is not None:
+        observations.append(
+            EvidenceObservation(
+                "RISK",
+                "dex_sell_tax_pct",
+                round(asset.dex_sell_tax_pct, 2),
+                "Sell tax reported by /v1/dex/security/detail.",
+                "NEGATIVE" if asset.dex_sell_tax_pct >= 10.0 else "NEUTRAL",
+                "/v1/dex/security/detail",
+                "VALID",
+            )
+        )
 
     # 2. Relative Strength
     rs_score = _score_mean(
@@ -1183,9 +1242,34 @@ def score_candidate(
         deriv_score: float | None = None
         deriv_status: QualityStatus = "UNKNOWN"
         if asset.open_interest is not None or asset.funding_rate_8h is not None:
-            funding_ok = asset.funding_rate_8h is None or abs(asset.funding_rate_8h) <= 0.05
+            funding_ok = (
+                asset.funding_rate_8h is None
+                or abs(asset.funding_rate_8h) <= ELEVATED_FUNDING_RATE_ABS
+            )
             deriv_score = 80.0 if funding_ok else 45.0
             deriv_status = "VALID" if asset.open_interest is not None else "PARTIAL"
+            if asset.funding_rate_8h is None:
+                funding_text = (
+                    "No funding rate in the sample. Positioning uses open interest only."
+                )
+            else:
+                relation = "within" if funding_ok else "above"
+                funding_text = (
+                    f"Median 8h funding ratio {asset.funding_rate_8h:.6f} is {relation} "
+                    f"{ELEVATED_FUNDING_RATE_ABS:.3f} (0.10% per 8h). "
+                    "CoinMarketCap reports this as a ratio, not a percent."
+                )
+            observations.append(
+                EvidenceObservation(
+                    "DERIVATIVES",
+                    "funding_rate_8h",
+                    asset.funding_rate_8h,
+                    funding_text,
+                    "POSITIVE" if funding_ok else "NEGATIVE",
+                    asset.source_endpoint,
+                    deriv_status,
+                )
+            )
         component_scores["mtf_momentum"] = (
             mtf_score,
             "VALID" if mtf_score is not None else "UNKNOWN",

@@ -7,7 +7,7 @@ import { connection } from "next/server";
 import { cache } from "react";
 import { intelligenceApiUrl } from "@/lib/env";
 import { proxyAuthHeaders } from "@/lib/proxy-auth";
-import { getSupabasePublicConfig } from "./config";
+import { getSupabasePublicConfig, supabaseCookieOptions } from "./config";
 
 export const createSupabaseServerClient = cache(async (): Promise<SupabaseClient | null> => {
   const cfg = getSupabasePublicConfig();
@@ -20,6 +20,7 @@ export const createSupabaseServerClient = cache(async (): Promise<SupabaseClient
 
   const cookieStore = await cookies();
   return createServerClient(cfg.url, cfg.publishableKey, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

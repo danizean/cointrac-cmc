@@ -173,6 +173,10 @@ export interface MoverRow {
   low_liquidity_flagged?: boolean;
   liquidity_warning?: string | null;
   multi_horizon_risk?: MultiHorizonRisk | null;
+  trending_rank?: number | null;
+  gainer_rank?: number | null;
+  most_visited_rank?: number | null;
+  newly_listed?: boolean | null;
 }
 
 export interface ScanMoversData {
@@ -264,6 +268,35 @@ export interface AnalyzeAssetData {
   annualized_volatility: number | null;
   max_drawdown: number | null;
   price_performance: PricePerformance[];
+  dex?: DexAssetProfile | null;
+  airdrop?: { status: string; project_name?: string | null; end_date?: string | null } | null;
+  holder_trend?: {
+    holders: number | null;
+    top10_holding_ratio: number | null;
+    top100_holding_ratio: number | null;
+  } | null;
+}
+
+export interface DexAssetProfile {
+  contracts: { platform_name: string; address: string; platform_id?: number | null }[];
+  security?: {
+    security_level?: string | null;
+    buy_tax?: string | null;
+    sell_tax?: string | null;
+    sell_tax_pct?: number | null;
+    honeypot_status?: string | null;
+    mintable_status?: string | null;
+    freezable_status?: string | null;
+    rug_pull_status?: string | null;
+    fake_token_status?: string | null;
+    source?: string | null;
+  } | null;
+  top_pool?: {
+    pool_address?: string | null;
+    exchange_name?: string | null;
+    liquidity_usd?: number | null;
+  } | null;
+  block_reason?: string | null;
 }
 
 export interface AnalyzeMomentumInput {
@@ -566,9 +599,54 @@ export interface HealthResponse {
   engine_version: string;
 }
 
+export interface AltcoinSeasonCoin {
+  cmc_id: number | null;
+  symbol: string;
+  name: string;
+  market_cap: number | null;
+  return_90d_pct: number;
+  excess_vs_btc_90d_pct: number;
+}
+
+export interface AltcoinSeasonHorizon {
+  horizon: "7d" | "30d" | "90d";
+  sample_size: number;
+  outperforming_count: number;
+  index: number | null;
+  benchmark_return_pct: number | null;
+}
+
+export interface AltcoinSeasonExclusions {
+  verified_stablecoin: number;
+  wrapped_asset: number;
+  tokenized_equity_rwa: number;
+  leveraged_token: number;
+  missing_market_cap: number;
+  missing_90d_return: number;
+}
+
+export interface AltcoinSeasonData {
+  quote_currency: string;
+  index: number | null;
+  season: "ALTCOIN_SEASON" | "BITCOIN_SEASON" | "NEUTRAL" | null;
+  sample_size: number;
+  target_sample_size: number;
+  minimum_sample_size: number;
+  outperforming_count: number;
+  btc_return_90d_pct: number | null;
+  median_alt_return_90d_pct: number | null;
+  altcoin_season_min_index: number;
+  bitcoin_season_max_index: number;
+  horizons: AltcoinSeasonHorizon[];
+  leaders: AltcoinSeasonCoin[];
+  laggards: AltcoinSeasonCoin[];
+  exclusions: AltcoinSeasonExclusions;
+}
+
 export type ToolName =
   | "get_market_overview"
   | "analyze_market_regime"
+  | "get_altcoin_season_index"
   | "scan_market_movers"
   | "compare_assets"
   | "analyze_asset"

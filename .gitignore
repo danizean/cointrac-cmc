@@ -33,6 +33,12 @@ coverage/
 /apps/web/public/brand/tradeguard-symbol.png
 /apps/web/public/brand/tradeguard-wordmark.png
 
+# local motion graphic / Remotion studio — not part of the product
+/apps/motion/
+
+# Dodo Payments agent plugin is a local Cursor install, not part of the product
+dodo-agent-plugin/
+
 # session notes the runtime does not load
 /agentwork/
 /docs/*

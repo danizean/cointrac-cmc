@@ -313,7 +313,12 @@ class AIStore(Protocol):
     async def log_usage(self, row: dict[str, Any]) -> None: ...
 
     async def list_user_usage_logs(
-        self, user_id: str, *, since_iso: str | None = None, limit: int = 200
+        self,
+        user_id: str,
+        *,
+        since_iso: str | None = None,
+        limit: int = 200,
+        columns: str | None = None,
     ) -> list[dict[str, Any]]: ...
 
     async def list_recent_usage_logs(
@@ -413,8 +418,14 @@ class MemoryAIStore:
         self.logs.insert(0, entry)
 
     async def list_user_usage_logs(
-        self, user_id: str, *, since_iso: str | None = None, limit: int = 200
+        self,
+        user_id: str,
+        *,
+        since_iso: str | None = None,
+        limit: int = 200,
+        columns: str | None = None,
     ) -> list[dict[str, Any]]:
+        del columns
         out = [r for r in self.logs if r.get("user_id") == user_id]
         if since_iso:
             out = [r for r in out if str(r.get("created_at") or "") >= since_iso]
@@ -738,7 +749,12 @@ class SupabaseAIStore:
             await self._fallback.log_usage(row)
 
     async def list_user_usage_logs(
-        self, user_id: str, *, since_iso: str | None = None, limit: int = 200
+        self,
+        user_id: str,
+        *,
+        since_iso: str | None = None,
+        limit: int = 200,
+        columns: str | None = None,
     ) -> list[dict[str, Any]]:
         from app.core.db import supabase_client
 
@@ -746,7 +762,7 @@ class SupabaseAIStore:
             query = (
                 supabase_client()
                 .table("ai_usage_logs")
-                .select("*")
+                .select(columns or "*")
                 .eq("user_id", user_id)
                 .order("created_at", desc=True)
                 .limit(limit)
@@ -891,6 +907,24 @@ _TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "description": (
                 "Fetch macro crypto overview: market cap, BTC/ETH dominance, Fear & Greed, "
                 "Top-50 breadth, and spot leaders."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "quote_currency": {"type": "string", "default": "USD"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_altcoin_season_index",
+            "description": (
+                "Compute the 90-day altcoin season index: share of the 50 largest eligible "
+                "alts whose percent_change_90d beat Bitcoin. Excludes stablecoins, wrapped "
+                "assets, tokenized equities, and leveraged tokens. "
+                ">=75 altcoin season, <=25 bitcoin season."
             ),
             "parameters": {
                 "type": "object",
@@ -1079,7 +1113,8 @@ _TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "name": "get_historical_performance",
             "description": (
                 "Daily aligned volatility sqrt(365), max drawdown, beta, and correlation "
-                "vs BTC (returns TIER_RESTRICTED on Basic/Startup if OHLCV restricted)."
+                "vs BTC. Basic and Startup may call /v5/cryptocurrency/ohlcv/historical; "
+                "a live HTTP 403 still returns TIER_RESTRICTED."
             ),
             "parameters": {
                 "type": "object",
@@ -1267,7 +1302,10 @@ class AIAnalystService:
         now_dt = datetime.now(UTC)
         day_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
         today_logs = await self.store.list_user_usage_logs(
-            user_id, since_iso=day_start.isoformat(), limit=500
+            user_id,
+            since_iso=day_start.isoformat(),
+            limit=500,
+            columns="status,total_tokens",
         )
         counted_logs = [
             row for row in today_logs if str(row.get("status") or "") in {"OK", "CACHED"}
@@ -1302,8 +1340,17 @@ class AIAnalystService:
         )
 
     async def get_status(self, user_id: str) -> AIStatusResponse:
-        quota = await self.get_quota_snapshot(user_id)
-        logs = await self.store.list_user_usage_logs(user_id, limit=15)
+        quota, logs = await asyncio.gather(
+            self.get_quota_snapshot(user_id),
+            self.store.list_user_usage_logs(
+                user_id,
+                limit=15,
+                columns=(
+                    "id,model,status,prompt_summary,tools_called,evidence_ids,"
+                    "total_tokens,estimated_cost_usd,latency_ms,cache_hit,error_code,created_at"
+                ),
+            ),
+        )
         return AIStatusResponse(quota=quota, recent_logs=logs)
 
     async def _check_and_reserve_rate_window(
@@ -1338,6 +1385,10 @@ class AIAnalystService:
             )
         if name == "analyze_market_regime":
             return await workflows.analyze_market_regime(
+                quote_currency=quote, override_cmc_key=byok_cmc_key
+            )
+        if name == "get_altcoin_season_index":
+            return await workflows.get_altcoin_season_index(
                 quote_currency=quote, override_cmc_key=byok_cmc_key
             )
         if name == "analyze_asset":

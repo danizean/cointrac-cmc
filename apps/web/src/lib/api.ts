@@ -124,6 +124,11 @@ export function buildToolRequest(
         method: "GET",
         path: `/v1/intelligence/market-regime?quote_currency=${encodeURIComponent(quote)}`,
       };
+    case "get_altcoin_season_index":
+      return {
+        method: "GET",
+        path: `/v1/intelligence/altcoin-season?quote_currency=${encodeURIComponent(quote)}`,
+      };
     case "scan_market_movers":
       return {
         method: "POST",
@@ -202,8 +207,22 @@ export async function runIntelligenceTool(
   });
 }
 
-export function fetchEvidenceList(): Promise<ApiResult<EvidenceListResponse>> {
-  return requestProxy<EvidenceListResponse>("/v1/evidence");
+const inflightEvidenceLists = new Map<string, Promise<ApiResult<EvidenceListResponse>>>();
+
+export function fetchEvidenceList(
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<ApiResult<EvidenceListResponse>> {
+  const bounded = Math.max(1, Math.min(50, Math.round(limit)));
+  const path = `/v1/evidence?limit=${bounded}`;
+  if (signal) return requestProxy<EvidenceListResponse>(path, { signal });
+  const existing = inflightEvidenceLists.get(path);
+  if (existing) return existing;
+  const pending = requestProxy<EvidenceListResponse>(path).finally(() => {
+    if (inflightEvidenceLists.get(path) === pending) inflightEvidenceLists.delete(path);
+  });
+  inflightEvidenceLists.set(path, pending);
+  return pending;
 }
 
 export function fetchEvidenceDetail(

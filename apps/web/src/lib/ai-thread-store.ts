@@ -117,6 +117,18 @@ export function writeAIThreadState(next: AIThreadState): void {
   }
 }
 
+export function clearAIThreadState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage restriction errors.
+  }
+  cachedRaw = null;
+  cachedParsed = EMPTY_AI_THREAD_STATE;
+  window.dispatchEvent(new Event(THREAD_EVENT));
+}
+
 export function deriveThreadTitle(prompt: string): string {
   const cleaned = prompt.replace(/\s+/g, " ").trim();
   if (!cleaned) return "New Chat";

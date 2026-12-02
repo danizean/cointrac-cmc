@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { AppPreferencesProvider } from "@/components/app-preferences";
 import { MarketingChrome } from "@/components/marketing-chrome";
 import { ToastProvider } from "@/components/ui/toast";
@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     template: "%s · CoinTrac",
   },
   description:
-    "CoinTrac turns CoinMarketCap feeds into deterministic REST endpoints, Hidden Gem Discovery, and 14 MCP tools with audited provenance and null-safe responses.",
+    "CoinTrac turns CoinMarketCap feeds into deterministic REST endpoints, Hidden Gem Discovery, and 15 MCP tools with audited provenance and null-safe responses.",
   keywords: [
     "crypto market intelligence API",
     "CoinMarketCap MCP server",
@@ -72,7 +72,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "CoinTrac — Crypto Market Intelligence API & MCP Server",
     description:
-      "Deterministic crypto market intelligence via REST API, Hidden Gem Discovery, and 14 MCP tools.",
+      "Deterministic crypto market intelligence via REST API, Hidden Gem Discovery, and 15 MCP tools.",
     images: ["/brand/cointrac-logo.png"],
   },
   icons: {
@@ -95,6 +95,8 @@ export const instant = false;
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const cookieStore = await cookies();
+  const headerStore = await headers();
+  const nonce = headerStore.get("x-nonce") ?? undefined;
   const initialLocale = parseLocale(cookieStore.get("tg_locale")?.value);
 
   return (
@@ -104,8 +106,8 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       className={`dark ${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <head>
-        <script dangerouslySetInnerHTML={{ __html: LOCALE_SYNC_SCRIPT }} />
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: LOCALE_SYNC_SCRIPT }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="tg-canvas relative flex min-h-full flex-col bg-background font-sans text-foreground selection:bg-primary/25 selection:text-foreground">
         <AppPreferencesProvider initialLocale={initialLocale}>

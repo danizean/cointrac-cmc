@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { LogOut, MailWarning } from "lucide-react";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { AppRoleShell } from "@/components/app-role-shell";
@@ -60,7 +61,10 @@ async function AuthenticatedGate({ children }: { children: ReactNode }) {
     );
   }
 
-  const platformRoleStatus = await resolveServerPlatformRole();
+  const path = (await headers()).get("x-pathname") ?? "";
+  const platformRoleStatus = path.startsWith("/app/admin")
+    ? await resolveServerPlatformRole()
+    : "user";
 
   return (
     <AppRoleShell email={user.email ?? ""} platformRoleStatus={platformRoleStatus}>

@@ -1,8 +1,15 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
+import { isSameOriginWrite } from "@/lib/request-origin";
+import { getSupabasePublicConfig, supabaseCookieOptions } from "@/lib/supabase/config";
 
 export async function POST(request: NextRequest) {
+  if (!isSameOriginWrite(request)) {
+    const blocked = new URL("/login?error=signout_blocked", request.nextUrl.origin);
+    const response = NextResponse.redirect(blocked, 303);
+    response.headers.set("cache-control", "no-store");
+    return response;
+  }
   const loginUrl = new URL("/login?signed_out=1", request.nextUrl.origin);
   const response = NextResponse.redirect(loginUrl, 303);
   response.headers.set("cache-control", "no-store");
@@ -11,6 +18,7 @@ export async function POST(request: NextRequest) {
   if (!cfg) return response;
 
   const supabase = createServerClient(cfg.url, cfg.publishableKey, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();

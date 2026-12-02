@@ -6,6 +6,7 @@ import type {
   DetectAnomaliesData,
   EvidenceEnvelope,
   HistoricalPerformanceData,
+  AltcoinSeasonData,
   MarketOverviewData,
   MarketRegimeData,
   ScanMoversData,
@@ -28,6 +29,7 @@ export const PLAYGROUND_TOOL_GROUPS: PlaygroundToolGroup[] = [
     tools: [
       "get_market_overview",
       "analyze_market_regime",
+      "get_altcoin_season_index",
       "analyze_sector_rotation",
     ],
   },
@@ -183,6 +185,79 @@ export function getSampleEnvelopeForTool(
       };
     }
 
+    case "get_altcoin_season_index": {
+      const data: AltcoinSeasonData = {
+        quote_currency: "USD",
+        index: 62.0,
+        season: "NEUTRAL",
+        sample_size: 50,
+        target_sample_size: 50,
+        minimum_sample_size: 30,
+        outperforming_count: 31,
+        btc_return_90d_pct: 12.4,
+        median_alt_return_90d_pct: 18.1,
+        altcoin_season_min_index: 75,
+        bitcoin_season_max_index: 25,
+        horizons: [
+          { horizon: "7d", sample_size: 50, outperforming_count: 22, index: 44.0, benchmark_return_pct: 1.2 },
+          { horizon: "30d", sample_size: 50, outperforming_count: 28, index: 56.0, benchmark_return_pct: 4.8 },
+          { horizon: "90d", sample_size: 50, outperforming_count: 31, index: 62.0, benchmark_return_pct: 12.4 },
+        ],
+        leaders: [
+          {
+            cmc_id: 5426,
+            symbol: "SOL",
+            name: "Solana",
+            market_cap: 78_000_000_000,
+            return_90d_pct: 41.2,
+            excess_vs_btc_90d_pct: 28.8,
+          },
+        ],
+        laggards: [
+          {
+            cmc_id: 7278,
+            symbol: "AAVE",
+            name: "Aave",
+            market_cap: 4_200_000_000,
+            return_90d_pct: -6.5,
+            excess_vs_btc_90d_pct: -18.9,
+          },
+        ],
+        exclusions: {
+          verified_stablecoin: 8,
+          wrapped_asset: 2,
+          tokenized_equity_rwa: 3,
+          leveraged_token: 1,
+          missing_market_cap: 0,
+          missing_90d_return: 1,
+        },
+      };
+      return {
+        tool: "get_altcoin_season_index",
+        engine_version: engineVersion,
+        status: "OK",
+        summary: "Altcoin season index 62.0 (NEUTRAL) from 31/50 alts over 90 days.",
+        data,
+        methodology: {
+          metrics: ["altcoin_season_index", "horizon_breadth", "excess_vs_btc_90d"],
+          observation_window: "90-day simple percent change from listings/latest",
+          annualization_basis: "365d",
+          version: "altseason_v1",
+        },
+        evidence: {
+          evidence_id: "ev_sample_schema_altcoin_season",
+          data_mode: "CACHED",
+          freshness: "FRESH",
+          retrieved_at_utc: SAMPLE_TIMESTAMP,
+          source_timestamps: { listings_latest: SAMPLE_TIMESTAMP },
+          cmc_endpoints_called: ["/v1/cryptocurrency/listings/latest"],
+          cmc_credit_cost: 1,
+          cache_hit: true,
+        },
+        limitations: [disclaimer],
+      };
+    }
+
     case "analyze_market_regime": {
       const data: MarketRegimeData = {
         regime: "RISK_ON_ALTSEASON",
@@ -267,6 +342,9 @@ export function getSampleEnvelopeForTool(
             composite_momentum_score: 76.4,
             timeframes_available: 6,
             multi_horizon_risk: "RECENT_MOMENTUM",
+            trending_rank: 4,
+            gainer_rank: 12,
+            newly_listed: false,
           },
           {
             cmc_id: 1975,
@@ -413,8 +491,8 @@ export function getSampleEnvelopeForTool(
         status: "PARTIAL",
         summary:
           locale === "id"
-            ? "[Sampel] Perbandingan 3 aset (SOL, AVAX, NEAR) menggunakan resolusi CMC ID kanonik; metrik OHLCV tetap null pada tier Basic."
-            : "[Sample] Compared 3 canonical assets (SOL, AVAX, NEAR) across liquidity, FDV overhang, and RS vs BTC; OHLCV risk fields remain null without higher CMC tier.",
+            ? "[Sampel] Perbandingan 3 aset (SOL, AVAX, NEAR) memakai id CMC kanonik. Volatilitas dan drawdown di sampel ini tetap null."
+            : "[Sample] Compared 3 canonical assets (SOL, AVAX, NEAR) across liquidity, FDV overhang, and RS vs BTC. Volatility and drawdown stay null in this sample.",
         data,
         methodology: {
           metrics: [
@@ -444,7 +522,7 @@ export function getSampleEnvelopeForTool(
         },
         limitations: [
           disclaimer,
-          "annualized_volatility and max_drawdown stay null when historical OHLCV is unavailable on Basic/Startup keys.",
+          "annualized_volatility and max_drawdown stay null when the live historical OHLCV request is denied.",
         ],
       };
     }
@@ -477,6 +555,39 @@ export function getSampleEnvelopeForTool(
         annualized_volatility: null,
         max_drawdown: null,
         price_performance: [],
+        dex: {
+          contracts: [
+            {
+              platform_name: "Solana",
+              address: "So11111111111111111111111111111111111111112",
+              platform_id: 16,
+            },
+          ],
+          security: {
+            security_level: "Low",
+            honeypot_status: "Safe",
+            rug_pull_status: "No risk",
+            fake_token_status: "Genuine",
+            sell_tax_pct: 0,
+            source: "GoPlus",
+          },
+          top_pool: {
+            exchange_name: "Raydium",
+            liquidity_usd: 42_000_000,
+            pool_address: "pool",
+          },
+          block_reason: null,
+        },
+        airdrop: {
+          status: "ONGOING",
+          project_name: "Solana community drop",
+          end_date: "2026-12-20T00:00:00.000Z",
+        },
+        holder_trend: {
+          holders: 1_250_000,
+          top10_holding_ratio: 0.18,
+          top100_holding_ratio: 0.41,
+        },
       };
 
       return {
@@ -516,7 +627,7 @@ export function getSampleEnvelopeForTool(
         },
         limitations: [
           disclaimer,
-          "max_supply is uncapped (null). OHLCV volatility, max drawdown, and price-performance stats require a BYOK higher-tier key.",
+          "max_supply is uncapped (null). Volatility, drawdown, and price performance stay null in this sample. A denied live OHLCV or price-performance request leaves them null on Basic and Startup too.",
         ],
       };
     }
@@ -836,8 +947,8 @@ export function getSampleEnvelopeForTool(
         status: "TIER_RESTRICTED",
         summary:
           locale === "id"
-            ? "[Sampel] Contoh jujur TIER_RESTRICTED: metrik historis OHLCV dibiarkan null (bukan 0) jika kunci CMC belum memiliki akses OHLCV."
-            : "[Sample] Honest TIER_RESTRICTED illustration: OHLCV risk metrics remain null (never coerced to 0) when the CMC tier lacks historical OHLCV.",
+            ? "[Sampel] Ilustrasi TIER_RESTRICTED: metrik risiko tetap null (bukan 0) jika permintaan OHLCV harian ditolak. Basic dan Startup boleh memanggil endpoint itu."
+            : "[Sample] Honest TIER_RESTRICTED illustration: risk metrics stay null (never 0) when the live daily OHLCV request is denied. Basic and Startup may call that endpoint.",
         data,
         methodology: {
           metrics: [
@@ -856,13 +967,13 @@ export function getSampleEnvelopeForTool(
           freshness: "STALE",
           retrieved_at_utc: SAMPLE_TIMESTAMP,
           source_timestamps: {},
-          cmc_endpoints_called: ["/v2/cryptocurrency/ohlcv/historical"],
+          cmc_endpoints_called: ["/v5/cryptocurrency/ohlcv/historical"],
           cmc_credit_cost: 0,
           cache_hit: false,
         },
         limitations: [
           disclaimer,
-          "Simulated TIER_RESTRICTED response: supply a BYOK higher-tier CoinMarketCap API key in the drawer to unlock daily OHLCV sqrt(365) risk metrics.",
+          "Simulated TIER_RESTRICTED response: the live daily OHLCV request was denied, so sqrt(365) risk metrics stay null. This is not the normal Basic or Startup result.",
         ],
       };
     }

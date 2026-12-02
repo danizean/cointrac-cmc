@@ -1,3 +1,4 @@
+import { isBlockedDemoMutation, isDemoAccount } from "@/lib/demo-policy";
 import { intelligenceApiUrl } from "@/lib/env";
 import { resolveIntelligenceTarget } from "@/lib/intelligence-target";
 import { proxyAuthHeaders } from "@/lib/proxy-auth";
@@ -88,6 +89,12 @@ export async function handleIntelligenceProxy(
       data: { user },
     } = await supabase.auth.getUser();
     if (!user?.email_confirmed_at) return jsonError(401, "Authentication is required.");
+    if (isDemoAccount(user.email, process.env.DEMO_LOGIN_EMAIL) && isBlockedDemoMutation(request.method, path)) {
+      return jsonError(
+        403,
+        "The shared demo workspace cannot change API keys, profile, watchlists, alerts, or admin settings.",
+      );
+    }
     const {
       data: { session },
     } = await supabase.auth.getSession();

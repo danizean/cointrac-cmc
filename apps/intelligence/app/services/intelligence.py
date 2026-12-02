@@ -13,7 +13,13 @@ from typing import Literal
 import pandas as pd
 
 from app.adapters.cache import freshness_for_age
-from app.adapters.cmc_client import CMCClient, CMCEndpointUnavailableError, FetchMeta
+from app.adapters.cmc_client import (
+    BASIC_AND_STARTUP_ENDPOINTS,
+    BASIC_PLAN_RESTRICTED_ENDPOINTS,
+    CMCClient,
+    CMCEndpointUnavailableError,
+    FetchMeta,
+)
 from app.adapters.normalizer import (
     DEFAULT_MAX_COMPARABILITY_SKEW_SECONDS,
     DEFAULT_MAX_DERIVATIVES_TIMESTAMP_SKEW_MINUTES,
@@ -40,6 +46,29 @@ from app.adapters.normalizer import (
     quote_of,
 )
 from app.core.config import get_settings
+from app.quant.altseason import (
+    ALTCOIN_SEASON_MIN_INDEX,
+    ALTSEASON_METHODOLOGY_VERSION,
+    BITCOIN_SEASON_MAX_INDEX,
+    EXCLUDED_UNIVERSE_CLASSES,
+    MIN_ALT_SAMPLE,
+    TARGET_ALT_SAMPLE,
+    AltcoinQuote,
+    compute_altcoin_season,
+)
+from app.quant.dex_profile import (
+    KLINE_CANDLES,
+    PLATFORM_LIST,
+    POOLS,
+    SECURITY,
+    bind_platforms,
+    contracts_from_info,
+    _number as _dex_number,
+    parse_security,
+    parse_top_pool,
+    platform_index,
+    security_block_reason,
+)
 from app.quant.anomalies import (
     ANOMALY_METHODOLOGY_VERSION,
     DEFAULT_OPPOSITE_DIVERGENCE_THRESHOLD_PCT,
@@ -113,6 +142,7 @@ from app.schemas.envelope import (
     MethodologyMeta,
 )
 from app.schemas.tools import (
+    AirdropSignal,
     AnalyzeAssetData,
     AnalyzeAssetInput,
     AnalyzeMomentumData,
@@ -128,8 +158,15 @@ from app.schemas.tools import (
     DerivativesAnalysisInput,
     DerivativesVenuesContext,
     DerivativeVenueBrief,
+    DexContractData,
+    DexPoolData,
+    DexProfileData,
+    DexSecurityData,
     DetectAnomaliesData,
     DetectAnomaliesInput,
+    AltcoinSeasonData,
+    AltcoinSeasonExclusions,
+    HolderTrendData,
     HistoricalPerformanceData,
     HistoricalPerformanceInput,
     MarketOverviewData,
@@ -173,10 +210,19 @@ FEAR = "/v3/fear-and-greed/latest"
 FEAR_HISTORICAL = "/v3/fear-and-greed/historical"
 HISTORICAL_TREND_TTL_SECONDS = 86400  # 24h cache per CMC credit budget; >6h skew triggers warning
 LISTINGS = "/v1/cryptocurrency/listings/latest"
+TRENDING_LATEST = "/v1/cryptocurrency/trending/latest"
+TRENDING_GAINERS = "/v1/cryptocurrency/trending/gainers-losers"
+TRENDING_VISITED = "/v1/cryptocurrency/trending/most-visited"
+LISTINGS_NEW = "/v1/cryptocurrency/listings/new"
+AIRDROPS = "/v1/cryptocurrency/airdrops"
+HOLDERS_TREND = "/v1/dex/holders/trend/list"
+_STARTUP_LISTS = (TRENDING_LATEST, TRENDING_GAINERS, TRENDING_VISITED, LISTINGS_NEW)
+_ATTENTION_LIMIT = 50
 QUOTES = "/v2/cryptocurrency/quotes/latest"
 INFO = "/v2/cryptocurrency/info"
-OHLCV = "/v2/cryptocurrency/ohlcv/historical"
+OHLCV = "/v5/cryptocurrency/ohlcv/historical"
 PERFORMANCE = "/v2/cryptocurrency/price-performance-stats/latest"
+USD_CONVERT_ID = "2781"
 MAP = "/v1/cryptocurrency/map"
 CATEGORIES = "/v1/cryptocurrency/categories"
 CATEGORY = "/v1/cryptocurrency/category"
@@ -437,17 +483,39 @@ class CapabilityMap:
                 return generated_str, row
         return generated_str, None
 
+    def _startup_plan_open(self) -> bool:
+        from app.core.config import get_settings
+        from app.services.tier_detection import get_tier_detector
+
+        return (
+            get_tier_detector().effective_profile() == "startup"
+            and not get_settings().force_simulate_basic_tier
+        )
+
     def _server_allows(self, endpoint: str) -> bool:
+        if endpoint in BASIC_AND_STARTUP_ENDPOINTS:
+            return True
+        startup_open = self._startup_plan_open()
+        if endpoint in BASIC_PLAN_RESTRICTED_ENDPOINTS and not startup_open:
+            return False
         _, row = self._matrix_entry(endpoint)
         if row is None:
             return True
-        return row.get("status") not in {"TIER_RESTRICTED", "NOT_FOUND"}
+        restricted = row.get("status") in {"TIER_RESTRICTED", "NOT_FOUND"}
+        if restricted and startup_open and endpoint in BASIC_PLAN_RESTRICTED_ENDPOINTS:
+            return True
+        return not restricted
 
     def block_reason(self, endpoint: str, credential: str | None = None) -> str:
         if credential is not None:
             return (
                 f"{endpoint} is unavailable without a live request: previously denied "
                 "(HTTP 403 / CMC 1006) for this API key."
+            )
+        if endpoint in BASIC_PLAN_RESTRICTED_ENDPOINTS and not self._startup_plan_open():
+            return (
+                f"{endpoint} is unavailable without a live request: restricted on the "
+                "Basic CoinMarketCap plan (Startup plan or caller BYOK required)."
             )
         generated, row = self._matrix_entry(endpoint)
         if row is not None:
@@ -932,6 +1000,127 @@ async def get_market_overview(
     )
 
 
+def _scripted_skips(collector: Collector, endpoint: str) -> bool:
+    handlers = getattr(collector.gateway, "handlers", None)
+    return isinstance(handlers, dict) and endpoint not in handlers
+
+
+def _cmc_id_ranks(payload: dict[str, object] | None) -> dict[int, int]:
+    if not isinstance(payload, dict):
+        return {}
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return {}
+    ranks: dict[int, int] = {}
+    position = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_id = row.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int):
+            continue
+        position += 1
+        ranks.setdefault(raw_id, position)
+    return ranks
+
+
+def parse_airdrop(payload: dict[str, object] | None) -> AirdropSignal | None:
+    if not isinstance(payload, dict):
+        return None
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("status"), str):
+            continue
+        name = row.get("project_name")
+        end = row.get("end_date")
+        return AirdropSignal(
+            status=row["status"],
+            project_name=name if isinstance(name, str) else None,
+            end_date=end if isinstance(end, str) else None,
+        )
+    return None
+
+
+def parse_holder_trend(payload: dict[str, object] | None) -> HolderTrendData | None:
+    if not isinstance(payload, dict):
+        return None
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        return None
+    last = next((row for row in reversed(rows) if isinstance(row, dict)), None)
+    if last is None:
+        return None
+    holders = _dex_number(last.get("holders"))
+    top10 = _dex_number(last.get("holdingRatioOfTop10"))
+    top100 = _dex_number(last.get("holdingRatioOfTop100"))
+    if holders is None and top10 is None and top100 is None:
+        return None
+    return HolderTrendData(
+        holders=holders,
+        top10_holding_ratio=top10,
+        top100_holding_ratio=top100,
+    )
+
+
+async def _optional_startup_payload(
+    collector: Collector,
+    bound: ServiceDeps,
+    endpoint: str,
+    params: dict[str, object],
+    ttl_seconds: int,
+) -> tuple[dict[str, object] | None, str | None]:
+    if not _capability_allows(bound, endpoint, collector.override):
+        return None, "plan"
+    if _scripted_skips(collector, endpoint):
+        return None, None
+    return await collector.get_optional(
+        endpoint,
+        params,
+        ttl_seconds=ttl_seconds,
+        context_label="startup context",
+    )
+
+
+async def _startup_attention(
+    collector: Collector,
+    bound: ServiceDeps,
+) -> tuple[dict[int, int], dict[int, int], dict[int, int], set[int] | None, list[str]]:
+    notes: list[str] = []
+    if not all(_capability_allows(bound, endpoint, collector.override) for endpoint in _STARTUP_LISTS):
+        notes.append(
+            "CMC trending, gainers, most-visited, and new listings are outside the current plan."
+        )
+        return {}, {}, {}, None, notes
+    window = {"start": 1, "limit": _ATTENTION_LIMIT, "time_period": "24h"}
+    calls = (
+        (TRENDING_LATEST, window),
+        (TRENDING_GAINERS, {**window, "sort": "percent_change_24h", "sort_dir": "desc"}),
+        (TRENDING_VISITED, window),
+        (LISTINGS_NEW, {"start": 1, "limit": _ATTENTION_LIMIT}),
+    )
+    fetched = await asyncio.gather(
+        *(
+            _optional_startup_payload(collector, bound, endpoint, params, 600)
+            for endpoint, params in calls
+        )
+    )
+    payloads: list[dict[str, object] | None] = []
+    for payload, note in fetched:
+        if note and note != "plan":
+            notes.append(note)
+        payloads.append(payload)
+    new_ids = set(_cmc_id_ranks(payloads[3])) if payloads[3] is not None else None
+    return (
+        _cmc_id_ranks(payloads[0]),
+        _cmc_id_ranks(payloads[1]),
+        _cmc_id_ranks(payloads[2]),
+        new_ids,
+        notes,
+    )
+
+
 async def scan_market_movers(
     params: ScanMoversInput,
     override_cmc_key: str | None = None,
@@ -939,14 +1128,27 @@ async def scan_market_movers(
 ) -> EvidenceEnvelope[ScanMoversData]:
     bound = _bound(deps)
     collector = Collector(bound.gateway, override_cmc_key, bound.capabilities)
-    scan_notes: list[str] = []
-    scan_limit, page = await _deep_scan_limit(
-        params.deep_scan,
-        params.universe_size,
-        override_cmc_key,
-        scan_notes,
-    )
-    rows = await _listings_universe(collector, params.quote_currency, scan_limit, page=page)
+    # Attention lists do not depend on the listings page. Start them now so
+    # their wall time overlaps the listings fetch instead of following it.
+    attention_task = asyncio.create_task(_startup_attention(collector, bound))
+    try:
+        scan_notes: list[str] = []
+        scan_limit, page = await _deep_scan_limit(
+            params.deep_scan,
+            params.universe_size,
+            override_cmc_key,
+            scan_notes,
+        )
+        rows = await _listings_universe(collector, params.quote_currency, scan_limit, page=page)
+        trending, gainers, visited, new_ids, attention_notes = await attention_task
+    except Exception:
+        if not attention_task.done():
+            attention_task.cancel()
+        try:
+            await attention_task
+        except (asyncio.CancelledError, Exception):
+            pass
+        raise
     btc = _find_raw(rows, "BTC")
     btc_7d = None
     if btc is not None:
@@ -1039,8 +1241,31 @@ async def scan_market_movers(
             for row in screened
         ],
     )
+    if trending or gainers or visited or new_ids is not None:
+        data = data.model_copy(
+            update={
+                "movers": [
+                    row.model_copy(
+                        update={
+                            "trending_rank": trending.get(row.cmc_id) if row.cmc_id is not None else None,
+                            "gainer_rank": gainers.get(row.cmc_id) if row.cmc_id is not None else None,
+                            "most_visited_rank": (
+                                visited.get(row.cmc_id) if row.cmc_id is not None else None
+                            ),
+                            "newly_listed": (
+                                row.cmc_id in new_ids
+                                if new_ids is not None and row.cmc_id is not None
+                                else None
+                            ),
+                        }
+                    )
+                    for row in data.movers
+                ]
+            }
+        )
     notes: list[str] = []
     notes.extend(scan_notes)
+    notes.extend(attention_notes)
     if excluded_stables > 0:
         notes.append(
             f"{excluded_stables} verified stablecoin(s) excluded from directional mover "
@@ -1191,13 +1416,21 @@ async def compare_assets(
     btc_quote = quote_of(assets.get("BTC") or {}, params.quote_currency)
     comparisons: list[AssetComparison] = []
     any_ohlcv_available = False
+    quoted_symbols: list[tuple[str, dict[str, object], int | None]] = []
     for symbol in params.symbols:
         asset = assets.get(symbol)
         if asset is None:
             notes.append(f"{symbol} had no quote")
             continue
         cmc_id = asset.get("id") if isinstance(asset.get("id"), int) else None
-        closes = await _closes(collector, bound, cmc_id, params.quote_currency)
+        quoted_symbols.append((symbol, asset, cmc_id))
+    unique_ids = list(dict.fromkeys(cmc_id for _, _, cmc_id in quoted_symbols if cmc_id is not None))
+    close_rows = await asyncio.gather(
+        *(_closes(collector, bound, cmc_id, params.quote_currency) for cmc_id in unique_ids)
+    )
+    closes_by_id = dict(zip(unique_ids, close_rows, strict=True))
+    for symbol, asset, cmc_id in quoted_symbols:
+        closes = closes_by_id.get(cmc_id, []) if cmc_id is not None else []
         if closes:
             any_ohlcv_available = True
         series = utc_daily_close(closes)
@@ -1287,6 +1520,118 @@ async def compare_assets(
     )
 
 
+async def _load_dex_profile(
+    collector: Collector,
+    info: dict[str, object],
+    cmc_id: int,
+    notes: list[str],
+    *,
+    quote_currency: str,
+    want_candles: bool,
+) -> tuple[DexProfileData | None, list[tuple[datetime, float]]]:
+    """Basic and Startup share platform, security, pools, and k-line."""
+    contracts = contracts_from_info(info, cmc_id)
+    if not contracts:
+        return None, []
+    primary = contracts[0]
+    want_kline = want_candles and quote_currency.strip().upper() == "USD"
+    platform_task = collector.get_optional(
+        PLATFORM_LIST,
+        {},
+        ttl_seconds=86400,
+        context_label="DEX platform list",
+    )
+    security_task = collector.get_optional(
+        SECURITY,
+        {"platformName": primary.platform_name, "address": primary.address},
+        ttl_seconds=3600,
+        context_label="DEX security",
+    )
+    pools_task = collector.get_optional(
+        POOLS,
+        {"platform": primary.platform_name, "address": primary.address, "size": 5},
+        ttl_seconds=900,
+        context_label="DEX pools",
+    )
+    kline_task = (
+        collector.get_optional(
+            KLINE_CANDLES,
+            {
+                "platform": primary.platform_name,
+                "address": primary.address,
+                "interval": "1d",
+                "unit": "usd",
+                "limit": 365,
+            },
+            ttl_seconds=3600,
+            context_label="DEX k-line",
+        )
+        if want_kline
+        else None
+    )
+    if kline_task is None:
+        (platforms, platform_note), (security_payload, security_note), (
+            pools_payload,
+            pools_note,
+        ) = await asyncio.gather(platform_task, security_task, pools_task)
+        kline_payload, kline_note = None, None
+    else:
+        (platforms, platform_note), (security_payload, security_note), (
+            pools_payload,
+            pools_note,
+        ), (kline_payload, kline_note) = await asyncio.gather(
+            platform_task, security_task, pools_task, kline_task
+        )
+    for note in (platform_note, security_note, pools_note, kline_note):
+        if note:
+            notes.append(note)
+    if platforms:
+        contracts = bind_platforms(contracts, platform_index(platforms))
+    security = parse_security(security_payload) if security_payload else None
+    pool = parse_top_pool(pools_payload) if pools_payload else None
+    block = security_block_reason(security)
+    if block:
+        notes.append(block)
+    candles = ohlcv_points(kline_payload, "USD") if kline_payload else []
+    profile = DexProfileData(
+        contracts=[
+            DexContractData(
+                platform_name=item.platform_name,
+                address=item.address,
+                platform_id=item.platform_id,
+            )
+            for item in contracts
+        ],
+        security=(
+            None
+            if security is None
+            else DexSecurityData(
+                security_level=security.security_level,
+                buy_tax=security.buy_tax,
+                sell_tax=security.sell_tax,
+                sell_tax_pct=security.sell_tax_pct,
+                honeypot_status=security.honeypot_status,
+                mintable_status=security.mintable_status,
+                freezable_status=security.freezable_status,
+                rug_pull_status=security.rug_pull_status,
+                fake_token_status=security.fake_token_status,
+                source=security.source,
+            )
+        ),
+        top_pool=(
+            None
+            if pool is None
+            else DexPoolData(
+                pool_address=pool.pool_address,
+                exchange_name=pool.exchange_name,
+                liquidity_usd=pool.liquidity_usd,
+            )
+        ),
+        block_reason=block,
+    )
+    return profile, candles
+
+
 async def analyze_asset(
     params: AnalyzeAssetInput,
     override_cmc_key: str | None = None,
@@ -1310,22 +1655,95 @@ async def analyze_asset(
     tags: list[str] = []
     periods: list[PricePerformance] = []
     closes: list[tuple[datetime, float]] = []
+    dex_profile: DexProfileData | None = None
+    airdrop: AirdropSignal | None = None
+    holder_trend: HolderTrendData | None = None
     performance_unavailable = False
     if resolved_id is None:
         notes.append(f"{params.symbol} could not be resolved to a canonical CoinMarketCap ID.")
     else:
-        info = await collector.get(INFO, {"id": str(resolved_id)})
+        async def _performance() -> tuple[dict[str, object] | None, bool]:
+            if not _capability_allows(bound, PERFORMANCE, collector.override):
+                return None, True
+            payload = await collector.get(PERFORMANCE, {"id": str(resolved_id)})
+            return payload, payload is None
+
+        info, performance_result, closes = await asyncio.gather(
+            collector.get(INFO, {"id": str(resolved_id)}),
+            _performance(),
+            _closes(collector, bound, resolved_id, params.quote_currency),
+        )
         tags = _tags(info or {}, resolved_id)
-        if _capability_allows(bound, PERFORMANCE, collector.override):
-            performance = await collector.get(PERFORMANCE, {"id": str(resolved_id)})
-            period_rows = performance_rows(performance or {}, params.quote_currency)
-            periods = [PricePerformance(**row) for row in period_rows]
-            if performance is None:
-                performance_unavailable = True
-        else:
-            performance_unavailable = True
+        performance, performance_unavailable = performance_result
+        if performance_unavailable and not _capability_allows(bound, PERFORMANCE, collector.override):
             notes.append("Price performance stats are outside the current CoinMarketCap plan.")
-        closes = await _closes(collector, bound, resolved_id, params.quote_currency)
+        elif performance is not None:
+            periods = [PricePerformance(**row) for row in performance_rows(performance, params.quote_currency)]
+        contracts = contracts_from_info(info or {}, resolved_id)
+        contract = contracts[0] if contracts else None
+
+        async def _airdrop() -> tuple[AirdropSignal | None, str | None]:
+            payload, note = await _optional_startup_payload(
+                collector,
+                bound,
+                AIRDROPS,
+                {"id": str(resolved_id), "status": "ONGOING", "limit": 5},
+                900,
+            )
+            return parse_airdrop(payload), note
+
+        async def _holders() -> tuple[HolderTrendData | None, str | None]:
+            if not _capability_allows(bound, HOLDERS_TREND, collector.override):
+                return None, "plan"
+            if contract is None or _scripted_skips(collector, HOLDERS_TREND):
+                return None, None
+            payload, note = await _optional_startup_payload(
+                collector,
+                bound,
+                HOLDERS_TREND,
+                {
+                    "platform": contract.platform_name,
+                    "tokenAddress": contract.address,
+                    "interval": "1d",
+                    "limit": 30,
+                },
+                3600,
+            )
+            return parse_holder_trend(payload), note
+
+        dex_result, airdrop_result, holder_result = await asyncio.gather(
+            _load_dex_profile(
+                collector,
+                info or {},
+                resolved_id,
+                notes,
+                quote_currency=params.quote_currency,
+                want_candles=not closes,
+            ),
+            _airdrop(),
+            _holders(),
+        )
+        dex_profile, kline_closes = dex_result
+        airdrop, airdrop_note = airdrop_result
+        holder_trend, holder_note = holder_result
+        plan_parts = [
+            label
+            for label, note in (("airdrops", airdrop_note), ("holder trend", holder_note))
+            if note == "plan"
+        ]
+        if plan_parts:
+            notes.append(
+                f"{' and '.join(plan_parts)} are outside the current CoinMarketCap plan."
+            )
+        for note in (airdrop_note, holder_note):
+            if note and note != "plan":
+                notes.append(note)
+        if not closes and kline_closes:
+            closes = kline_closes
+            notes.append(
+                f"{params.symbol} daily closes came from {KLINE_CANDLES} "
+                "for the primary contract."
+            )
     series = utc_daily_close(closes)
     quote = quote_of(asset or {}, params.quote_currency)
     btc_quote = quote_of(btc or {}, params.quote_currency)
@@ -1414,6 +1832,9 @@ async def analyze_asset(
         annualized_volatility=annualized_volatility(log_returns(series)),
         max_drawdown=maximum_drawdown(series),
         price_performance=periods,
+        dex=dex_profile,
+        airdrop=airdrop,
+        holder_trend=holder_trend,
     )
     if data.max_supply is None and data.circulating_vs_total_supply_pct is not None:
         notes.append(
@@ -2056,6 +2477,195 @@ async def analyze_market_regime(
     )
 
 
+async def get_altcoin_season_index(
+    override_cmc_key: str | None = None,
+    deps: ServiceDeps | None = None,
+    quote_currency: str = "USD",
+) -> EvidenceEnvelope[AltcoinSeasonData]:
+    """Top-alt 90-day outperformance versus Bitcoin, from one listings snapshot."""
+    bound = _bound(deps)
+    collector = Collector(bound.gateway, override_cmc_key, bound.capabilities)
+    rows = await _listings_universe(collector, quote_currency, TARGET_ALT_SAMPLE * 4)
+    btc_7d: float | None = None
+    btc_30d: float | None = None
+    btc_90d: float | None = None
+    quotes: list[AltcoinQuote] = []
+    exclusions = {
+        "verified_stablecoin": 0,
+        "wrapped_asset": 0,
+        "tokenized_equity_rwa": 0,
+        "leveraged_token": 0,
+        "missing_market_cap": 0,
+    }
+    for row in rows:
+        symbol = str(row.get("symbol") or "").strip().upper()
+        if not symbol:
+            continue
+        raw_id = row.get("id")
+        cmc_id = raw_id if isinstance(raw_id, int) else None
+        quote = quote_of(row, quote_currency)
+        parsed = AltcoinQuote(
+            cmc_id=cmc_id,
+            symbol=symbol,
+            name=_text(row, "name") or symbol,
+            market_cap=as_float(quote.get("market_cap")),
+            return_7d=as_float(quote.get("percent_change_7d")),
+            return_30d=as_float(quote.get("percent_change_30d")),
+            return_90d=as_float(quote.get("percent_change_90d")),
+        )
+        if cmc_id == 1 or symbol == "BTC":
+            btc_7d = parsed.return_7d
+            btc_30d = parsed.return_30d
+            btc_90d = parsed.return_90d
+            continue
+        universe = classify_asset_universe(
+            _raw_tags(row),
+            symbol=symbol,
+            name=parsed.name,
+        )
+        if universe in EXCLUDED_UNIVERSE_CLASSES:
+            exclusions[universe] += 1
+            continue
+        if parsed.market_cap is None or parsed.market_cap <= 0.0:
+            exclusions["missing_market_cap"] += 1
+            continue
+        quotes.append(parsed)
+    computed = compute_altcoin_season(
+        quotes,
+        btc_return_7d=btc_7d,
+        btc_return_30d=btc_30d,
+        btc_return_90d=btc_90d,
+    )
+    notes = [
+        "Altcoin season index is the share of the 50 largest eligible alts "
+        f"whose CoinMarketCap percent_change_90d is strictly above Bitcoin. "
+        "Eligible alts exclude verified stablecoins, wrapped assets, tokenized equities, "
+        "and leveraged tokens. "
+        f"Altcoin season is index >= {ALTCOIN_SEASON_MIN_INDEX:.0f}. "
+        f"Bitcoin season is index <= {BITCOIN_SEASON_MAX_INDEX:.0f}. "
+        "This is the published counting rule applied to this snapshot. "
+        "It is not a vendor's named index and it is not a forecast.",
+        "percent_change_90d is CoinMarketCap's simple percent change, already in percent. "
+        "It is not rebuilt from daily closes and it is not annualized.",
+        f"The season label needs at least {MIN_ALT_SAMPLE} alts with a 90-day print "
+        f"inside the top {TARGET_ALT_SAMPLE * 4} listings. "
+        f"This snapshot scored {computed.sample_size} of {TARGET_ALT_SAMPLE}.",
+    ]
+    if btc_90d is None:
+        notes.append("Bitcoin has no finite percent_change_90d in this listings snapshot.")
+    if computed.missing_90d_skipped:
+        notes.append(
+            f"{computed.missing_90d_skipped} otherwise eligible alts were skipped because "
+            "percent_change_90d was missing. They do not enter the top-50 cohort."
+        )
+    if computed.sample_size < TARGET_ALT_SAMPLE:
+        notes.append(
+            "The cohort is shorter than 50 because the scanned listings did not contain "
+            "50 eligible alts with a 90-day return."
+        )
+    if not computed.sample_sufficient:
+        notes.append(
+            "Season label is withheld because the 90-day cohort is below "
+            f"{MIN_ALT_SAMPLE} alts or Bitcoin's 90-day return is missing."
+        )
+    data = AltcoinSeasonData(
+        quote_currency=quote_currency,
+        index=computed.index,
+        season=computed.season,
+        sample_size=computed.sample_size,
+        target_sample_size=computed.target_sample_size,
+        minimum_sample_size=MIN_ALT_SAMPLE,
+        outperforming_count=computed.outperforming_count,
+        btc_return_90d_pct=computed.btc_return_90d_pct,
+        median_alt_return_90d_pct=computed.median_alt_return_90d_pct,
+        altcoin_season_min_index=ALTCOIN_SEASON_MIN_INDEX,
+        bitcoin_season_max_index=BITCOIN_SEASON_MAX_INDEX,
+        horizons=[
+            {
+                "horizon": item.horizon,
+                "sample_size": item.sample_size,
+                "outperforming_count": item.outperforming_count,
+                "index": item.index,
+                "benchmark_return_pct": item.benchmark_return_pct,
+            }
+            for item in computed.horizons
+        ],
+        leaders=[
+            {
+                "cmc_id": item.cmc_id,
+                "symbol": item.symbol,
+                "name": item.name,
+                "market_cap": item.market_cap,
+                "return_90d_pct": item.return_90d_pct,
+                "excess_vs_btc_90d_pct": item.excess_vs_btc_90d_pct,
+            }
+            for item in computed.leaders
+        ],
+        laggards=[
+            {
+                "cmc_id": item.cmc_id,
+                "symbol": item.symbol,
+                "name": item.name,
+                "market_cap": item.market_cap,
+                "return_90d_pct": item.return_90d_pct,
+                "excess_vs_btc_90d_pct": item.excess_vs_btc_90d_pct,
+            }
+            for item in computed.laggards
+        ],
+        exclusions=AltcoinSeasonExclusions(
+            verified_stablecoin=exclusions["verified_stablecoin"],
+            wrapped_asset=exclusions["wrapped_asset"],
+            tokenized_equity_rwa=exclusions["tokenized_equity_rwa"],
+            leveraged_token=exclusions["leveraged_token"],
+            missing_market_cap=exclusions["missing_market_cap"],
+            missing_90d_return=computed.missing_90d_skipped,
+        ),
+    )
+    if btc_90d is None or computed.sample_size < MIN_ALT_SAMPLE:
+        status = EvidenceStatus.INSUFFICIENT_DATA
+    elif computed.sample_size < TARGET_ALT_SAMPLE:
+        status = EvidenceStatus.PARTIAL
+    else:
+        status = EvidenceStatus.OK
+    season_text = computed.season or "UNLABELED"
+    index_text = "n/a" if computed.index is None else f"{computed.index:.1f}"
+    return await _envelope(
+        "get_altcoin_season_index",
+        status,
+        (
+            f"Altcoin season index {index_text} ({season_text}) from "
+            f"{computed.outperforming_count}/{computed.sample_size} alts over 90 days."
+        ),
+        data,
+        ["altcoin_season_index", "horizon_breadth", "excess_vs_btc_90d"],
+        "90-day simple percent change from listings/latest; 7d and 30d are the same cohort",
+        [],
+        collector,
+        bound,
+        notes,
+        methodology_version=ALTSEASON_METHODOLOGY_VERSION,
+        methodology_parameters={
+            "target_sample_size": TARGET_ALT_SAMPLE,
+            "minimum_sample_size": MIN_ALT_SAMPLE,
+            "altcoin_season_min_index": ALTCOIN_SEASON_MIN_INDEX,
+            "bitcoin_season_max_index": BITCOIN_SEASON_MAX_INDEX,
+            "comparison": "strictly_greater_than_btc_percent_change_90d",
+            "return_field": "quote.percent_change_90d",
+            "return_unit": "percent",
+            "excluded_universe_classes": sorted(EXCLUDED_UNIVERSE_CLASSES),
+            "listings_scan_limit": TARGET_ALT_SAMPLE * 4,
+        },
+        request_parameters={"quote_currency": quote_currency},
+        field_provenance={
+            "listings_90d": _endpoint_provenance(
+                collector,
+                LISTINGS,
+                available=btc_90d is not None and computed.sample_size > 0,
+            ),
+        },
+    )
+
+
 async def analyze_sector_rotation(
     params: SectorRotationInput | None = None,
     override_cmc_key: str | None = None,
@@ -2067,8 +2677,24 @@ async def analyze_sector_rotation(
     sectors = await bound.sectors.load()
     if request.sectors:
         sectors = [sector for sector in sectors if sector.slug in request.sectors]
-    rows = await _listings_universe(collector, request.quote_currency, 200)
-    listings_ts = _latest_source_timestamp(collector, LISTINGS)
+    # Category membership does not need the listings page. Overlap those calls
+    # with the benchmark listings fetch; tag fallback still waits for rows.
+    category_tasks = [
+        asyncio.create_task(
+            _sector_category_members(sector, request.quote_currency, collector, bound)
+        )
+        for sector in sectors
+    ]
+    try:
+        rows = await _listings_universe(collector, request.quote_currency, 200)
+        listings_ts = _latest_source_timestamp(collector, LISTINGS)
+        fetched_categories = await asyncio.gather(*category_tasks)
+    except Exception:
+        for task in category_tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*category_tasks, return_exceptions=True)
+        raise
     market_volume = _sum_volume(rows, request.quote_currency)
     benchmark_constituents = [
         _constituent(row, request.quote_currency)
@@ -2084,14 +2710,12 @@ async def analyze_sector_rotation(
     zero_vol_filtered: list[str] = []
     outlier_filtered: list[str] = []
     rwa_requested = any(sector.slug == "rwa" for sector in sectors)
-    sector_results = await asyncio.gather(
-        *[
-            _sector_members(
-                sector, rows, request.quote_currency, collector, bound, listings_ts
-            )
-            for sector in sectors
-        ]
-    )
+    sector_results = [
+        fetched
+        if fetched is not None
+        else _sector_tag_fallback(sector, rows, request.quote_currency, listings_ts)
+        for sector, fetched in zip(sectors, fetched_categories, strict=True)
+    ]
     for sector, (constituents, member_keys, taxonomy_source, sector_ts) in zip(
         sectors, sector_results, strict=True
     ):
@@ -2339,8 +2963,14 @@ async def get_historical_performance(
     ids, notes = await _resolve(bound, collector, [params.symbol, "BTC"])
     asset_id = ids.get(params.symbol)
     btc_id = ids.get("BTC")
-    asset_points = await _history(collector, bound, asset_id, params)
-    btc_points = await _history(collector, bound, btc_id, params)
+    if asset_id is not None and asset_id == btc_id:
+        asset_points = await _history(collector, bound, asset_id, params)
+        btc_points = asset_points
+    else:
+        asset_points, btc_points = await asyncio.gather(
+            _history(collector, bound, asset_id, params),
+            _history(collector, bound, btc_id, params),
+        )
     asset = utc_daily_close(asset_points)
     benchmark = utc_daily_close(btc_points)
 
@@ -2690,9 +3320,11 @@ async def analyze_derivatives(
             "Derivatives endpoints are unavailable on this CoinMarketCap plan. "
             "Spot volume and realized volatility are the stress proxy."
         )
-        assets = await _quoted(collector, ids, params.quote_currency)
+        assets, closes = await asyncio.gather(
+            _quoted(collector, ids, params.quote_currency),
+            _closes(collector, bound, cmc_id, params.quote_currency),
+        )
         quote = quote_of(assets.get(params.symbol) or {}, params.quote_currency)
-        closes = await _closes(collector, bound, cmc_id, params.quote_currency)
         data = DerivativesAnalysisData(
             symbol=params.symbol,
             cmc_id=cmc_id,
@@ -3030,10 +3662,7 @@ async def _closes(
 ) -> list[tuple[datetime, float]]:
     if cmc_id is None or _plan_blocked(collector, deps, OHLCV):
         return []
-    payload = await collector.get(
-        OHLCV,
-        {"id": cmc_id, "count": 30, "interval": "daily", "convert": currency},
-    )
+    payload = await collector.get(OHLCV, _ohlcv_query(cmc_id, 30, "1d", currency))
     return ohlcv_points(payload or {}, currency)
 
 
@@ -3047,14 +3676,39 @@ async def _history(
         return []
     payload = await collector.get(
         OHLCV,
-        {
-            "id": cmc_id,
-            "count": params.count,
-            "interval": params.interval,
-            "convert": params.quote_currency,
-        },
+        _ohlcv_query(cmc_id, params.count, params.interval, params.quote_currency),
     )
     return ohlcv_points(payload or {}, params.quote_currency)
+
+
+def _ohlcv_query(cmc_id: int, count: int, interval: str, currency: str) -> dict[str, object]:
+    """Cryptocurrency candles by CMC id.
+
+    `/v1/k-line/candles` is also on Basic, but it identifies a DEX token by
+    `platform` and `address`, not by CMC id. This series uses
+    `/v5/cryptocurrency/ohlcv/historical`: `interval` is `1d` for daily
+    (both plans; Startup documents daily history from 2010). Intraday
+    `1h`/`4h`/`15m` is requested only while the Startup plan is open,
+    because that window is documented for Startup and not for Basic.
+    `convert` is rejected; USD is `convert_id` 2781.
+    """
+    mapped = "1d" if interval in {"daily", "1d"} else interval
+    if mapped in {"15m", "1h", "4h"} and not _startup_intraday_open():
+        mapped = "1d"
+    query: dict[str, object] = {"id": str(cmc_id), "count": count, "interval": mapped}
+    if currency.strip().upper() == "USD":
+        query["convert_id"] = USD_CONVERT_ID
+    return query
+
+
+def _startup_intraday_open() -> bool:
+    from app.core.config import get_settings
+    from app.services.tier_detection import get_tier_detector
+
+    return (
+        get_tier_detector().effective_profile() == "startup"
+        and not get_settings().force_simulate_basic_tier
+    )
 
 
 def _member_key(row: dict[str, object]) -> str:
@@ -3071,42 +3725,50 @@ def _latest_source_timestamp(collector: Collector, endpoint: str) -> datetime | 
     return None
 
 
-async def _sector_members(
+async def _sector_category_members(
     sector: SectorDef,
-    rows: list[dict[str, object]],
     currency: str,
     collector: Collector,
     deps: ServiceDeps,
+) -> tuple[list[Constituent], list[str], str, datetime | None] | None:
+    if not sector.category_id or not _capability_allows(deps, CATEGORY, collector.override):
+        return None
+    payload, record = await collector.get_with_record(
+        CATEGORY,
+        {"id": sector.category_id, "limit": 100, "convert": currency},
+    )
+    cat_ts = record.meta.source_timestamp if record.meta is not None else None
+    category_rows = listing_rows(payload or {})
+    if not category_rows:
+        data = (payload or {}).get("data")
+        coins = data.get("coins") if isinstance(data, dict) else None
+        if isinstance(coins, list):
+            category_rows = [row for row in coins if isinstance(row, dict)]
+    if not category_rows:
+        return None
+    deduped: list[Constituent] = []
+    keys: list[str] = []
+    seen: set[str] = set()
+    for row in category_rows:
+        key = _member_key(row)
+        if key in seen:
+            continue
+        seen.add(key)
+        keys.append(key)
+        deduped.append(_constituent(row, currency))
+    return deduped, keys, "cmc_category", cat_ts
+
+
+def _sector_tag_fallback(
+    sector: SectorDef,
+    rows: list[dict[str, object]],
+    currency: str,
     listings_ts: datetime | None,
 ) -> tuple[list[Constituent], list[str], str, datetime | None]:
-    if sector.category_id and _capability_allows(deps, CATEGORY, collector.override):
-        payload, record = await collector.get_with_record(
-            CATEGORY,
-            {"id": sector.category_id, "limit": 100, "convert": currency},
-        )
-        cat_ts = record.meta.source_timestamp if record.meta is not None else None
-        category_rows = listing_rows(payload or {})
-        if not category_rows:
-            data = (payload or {}).get("data")
-            coins = data.get("coins") if isinstance(data, dict) else None
-            if isinstance(coins, list):
-                category_rows = [row for row in coins if isinstance(row, dict)]
-        if category_rows:
-            deduped: list[Constituent] = []
-            keys: list[str] = []
-            seen: set[str] = set()
-            for row in category_rows:
-                key = _member_key(row)
-                if key in seen:
-                    continue
-                seen.add(key)
-                keys.append(key)
-                deduped.append(_constituent(row, currency))
-            return deduped, keys, "cmc_category", cat_ts
     wanted = {tag.lower() for tag in sector.fallback_tags}
     matched: list[Constituent] = []
-    keys = []
-    seen = set()
+    keys: list[str] = []
+    seen: set[str] = set()
     for row in rows:
         tags = {str(tag).lower() for tag in row.get("tags") or []}
         if tags & wanted:
@@ -3117,6 +3779,20 @@ async def _sector_members(
             keys.append(key)
             matched.append(_constituent(row, currency))
     return matched, keys, "listings_tag_fallback", listings_ts
+
+
+async def _sector_members(
+    sector: SectorDef,
+    rows: list[dict[str, object]],
+    currency: str,
+    collector: Collector,
+    deps: ServiceDeps,
+    listings_ts: datetime | None,
+) -> tuple[list[Constituent], list[str], str, datetime | None]:
+    fetched = await _sector_category_members(sector, currency, collector, deps)
+    if fetched is not None:
+        return fetched
+    return _sector_tag_fallback(sector, rows, currency, listings_ts)
 
 
 def _plan_blocked(collector: Collector, deps: ServiceDeps, endpoint: str) -> bool:
@@ -3480,6 +4156,7 @@ _PERSISTED_HIDDEN_GEM_TOOLS = frozenset(
 _CAPABILITY_TOOLS = (
     "get_market_overview",
     "analyze_market_regime",
+    "get_altcoin_season_index",
     "scan_market_movers",
     "detect_market_anomalies",
     "compare_assets",
@@ -3609,7 +4286,8 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
     limitations = [
         "This response reads the in-process budget snapshot and does not call CoinMarketCap.",
         "Mode 'full' indicates the tool execution path is active; optional tier-restricted "
-        "sub-fields (e.g. 365d OHLCV volatility/drawdown) stay null without caller BYOK.",
+        "sub-fields stay null when a live request is denied. Basic and Startup may call "
+        "current OHLCV, k-line, and price-performance endpoints.",
     ]
     try:
         await bound.evidence.persist(

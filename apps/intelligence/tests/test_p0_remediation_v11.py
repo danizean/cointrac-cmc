@@ -391,7 +391,7 @@ def test_p0_3_hidden_gems_weights_always_sum_to_100_and_reject_invalid() -> None
                 resolved = resolve_scoring_weights(track, horizon, regime)  # type: ignore[arg-type]
                 assert math.isclose(sum(resolved.values()), 100.0, abs_tol=1e-6)
                 assert all(v >= 0.0 and math.isfinite(v) for v in resolved.values())
-    assert HIDDEN_GEM_SCORE_VERSION == "v1.3.0"
+    assert HIDDEN_GEM_SCORE_VERSION == "v1.3.1"
 
     for invalid in (
         {},
@@ -417,7 +417,7 @@ async def test_p0_4_capabilities_matches_all_14_registered_mcp_tools() -> None:
     cap_normal = await get_capabilities(deps=deps)
     cap_map = {t.name: t for t in cap_normal.data.tools}
     assert set(cap_map) == registered_names
-    assert len(cap_map) == 14
+    assert len(cap_map) == 15
     for hg_tool in (
         "list_hidden_gem_candidates",
         "get_hidden_gem_detail",

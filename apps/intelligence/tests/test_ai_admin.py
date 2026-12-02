@@ -376,6 +376,11 @@ def test_super_admin_routes_strictly_protected_and_mask_api_key(ai_env):
     assert ov_json["platform_summary"]["oauth_mcp_requests_30d"] == 1
     assert ov_json["platform_summary"]["rest_requests_30d"] == 1
     assert ov_json["platform_summary"]["cmc_credits_30d"] == 2
+    assert ov_json["platform_summary"]["credits_today"] == 2
+    assert ov_json["platform_summary"]["p95_latency_ms"] == 420
+    assert ov_json["platform_summary"]["error_rate_pct"] == 0.0
+    assert ov_json["platform_summary"]["slow_requests_30d"] == 0
+    assert ov_json["daily_series"][-1]["playground_requests"] == 0
     assert len(ov_json["recent_api_logs"]) == 2
     trader_row = next(u for u in ov_json["users"] if u["user_id"] == ai_env["user_id"])
     assert trader_row["mcp_calls_30d"] == 1

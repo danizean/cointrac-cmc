@@ -42,6 +42,7 @@ import {
   EMPTY_AI_THREAD_STATE,
   readAIThreadStateSnapshot,
   subscribeAIThreads,
+  clearAIThreadState,
   writeAIThreadState,
   type AIChatTurn,
   type AIThread,
@@ -50,8 +51,11 @@ import {
   fetchAiStatus,
   sendAiChat,
   type AIQuotaSnapshot,
+  type AIStatusPayload,
   type AIUsageLogItem,
 } from "@/lib/control-plane-api";
+import { AI_STATUS_CACHE_KEY, CONTROL_PLANE_FRESH_MS } from "@/lib/control-plane-prefetch";
+import { deskCacheFresh, readDeskCache, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import { AiMarkdown } from "./ai-markdown";
 import { AIStructuredCard } from "./ai-structured-card";
 
@@ -196,8 +200,9 @@ export function CoinTracAIConsole({
   const isId = locale === "id";
   const isAdminSandbox = mode === "admin_sandbox";
 
-  const [quota, setQuota] = useState<AIQuotaSnapshot | null>(null);
-  const [recentLogs, setRecentLogs] = useState<AIUsageLogItem[]>([]);
+  const cachedStatus = useDeskCache<AIStatusPayload>(AI_STATUS_CACHE_KEY);
+  const [liveQuota, setLiveQuota] = useState<AIQuotaSnapshot | null>(null);
+  const [liveLogs, setLiveLogs] = useState<AIUsageLogItem[] | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<{ status: number; message: string } | null>(null);
 
@@ -231,14 +236,19 @@ export function CoinTracAIConsole({
     [threadState],
   );
   const turns = useMemo(() => activeThread?.turns ?? [], [activeThread]);
+  const quota = liveQuota ?? cachedStatus?.value.quota ?? null;
+  const recentLogs = liveLogs ?? cachedStatus?.value.recent_logs ?? [];
+  const quotaVisibleRef = useRef(quota !== null);
+  quotaVisibleRef.current = quota !== null;
 
   const loadStatus = useCallback(async () => {
-    setStatusLoading(true);
+    if (!quotaVisibleRef.current) setStatusLoading(true);
     const res = await fetchAiStatus();
     setStatusLoading(false);
     if (res.ok) {
-      setQuota(res.data.quota);
-      setRecentLogs(res.data.recent_logs);
+      setLiveQuota(res.data.quota);
+      setLiveLogs(res.data.recent_logs);
+      writeDeskCache(AI_STATUS_CACHE_KEY, res.data);
       setStatusError(null);
     } else {
       setStatusError({ status: res.status, message: res.message });
@@ -246,22 +256,12 @@ export function CoinTracAIConsole({
   }, []);
 
   useEffect(() => {
-    let active = true;
-    void fetchAiStatus().then((res) => {
-      if (!active) return;
+    if (readDeskCache<AIStatusPayload>(AI_STATUS_CACHE_KEY)) {
       setStatusLoading(false);
-      if (res.ok) {
-        setQuota(res.data.quota);
-        setRecentLogs(res.data.recent_logs);
-        setStatusError(null);
-      } else {
-        setStatusError({ status: res.status, message: res.message });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    }
+    if (deskCacheFresh(AI_STATUS_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) return;
+    void loadStatus();
+  }, [loadStatus]);
 
   useEffect(() => {
     if (!sending) return;
@@ -274,7 +274,7 @@ export function CoinTracAIConsole({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    el.scrollTo({ top: el.scrollHeight, behavior: sending ? "smooth" : "auto" });
   }, [turns.length, sending]);
 
   useEffect(() => {
@@ -501,7 +501,7 @@ export function CoinTracAIConsole({
             : t,
         ),
       });
-      setQuota(res.data.quota);
+      setLiveQuota(res.data.quota);
       void loadStatus();
     },
     [activeLens.hint, bypassCache, loadStatus, locale, sending],
@@ -753,6 +753,24 @@ export function CoinTracAIConsole({
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{isId ? "Percakapan Baru" : "New Chat"}</span>
           </button>
+          {threadState.threads.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                const confirmed = window.confirm(
+                  isId
+                    ? "Hapus semua percakapan AI yang tersimpan di browser ini?"
+                    : "Delete all AI chats stored in this browser?",
+                );
+                if (confirmed) clearAIThreadState();
+              }}
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-border text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive-soft hover:text-destructive"
+              aria-label={isId ? "Hapus riwayat lokal" : "Clear local history"}
+              title={isId ? "Hapus riwayat lokal" : "Clear local history"}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
           {mobile ? (
             <button
               type="button"

@@ -1,7 +1,9 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
+import { allowDemoSignIn } from "@/lib/demo-rate-limit";
+import { clientAddressKey, isSameOriginWrite } from "@/lib/request-origin";
+import { getSupabasePublicConfig, supabaseCookieOptions } from "@/lib/supabase/config";
 
 const NO_STORE = {
   "cache-control": "no-store",
@@ -13,7 +15,14 @@ function cleanEnvSecret(raw: string | undefined): string {
   return raw.replace(/[\r\n]/g, "").trim().replace(/^["']|["']$/g, "");
 }
 
-export async function POST() {
+export async function POST(request: Request) {
+  if (!isSameOriginWrite(request)) {
+    return NextResponse.json({ ok: false, reason: "failed" }, { status: 403, headers: NO_STORE });
+  }
+  if (!allowDemoSignIn(clientAddressKey(request))) {
+    return NextResponse.json({ ok: false, reason: "rate_limited" }, { status: 429, headers: NO_STORE });
+  }
+
   const email = cleanEnvSecret(process.env.DEMO_LOGIN_EMAIL);
   const password = cleanEnvSecret(process.env.DEMO_LOGIN_PASSWORD);
   const cfg = getSupabasePublicConfig();
@@ -24,6 +33,7 @@ export async function POST() {
   const cookieStore = await cookies();
   const response = NextResponse.json({ ok: true }, { headers: NO_STORE });
   const supabase = createServerClient(cfg.url, cfg.publishableKey, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();

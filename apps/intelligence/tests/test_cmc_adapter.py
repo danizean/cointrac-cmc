@@ -10,6 +10,7 @@ from app.adapters.cmc_client import (
     CMCEndpointUnavailableError,
     SupabaseSnapshotStore,
 )
+from app.services.budget import BudgetController, MemoryBudgetStore
 from app.adapters.normalizer import resolve_symbols_to_ids
 
 BASE = "https://pro-api.coinmarketcap.com"
@@ -143,6 +144,42 @@ async def test_l1_cache_hit_makes_no_second_http_call() -> None:
     assert second_payload == first_payload
 
 
+class _CountingBudgetStore(MemoryBudgetStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads = 0
+
+    async def monthly_totals(self, year: int, month: int):  # type: ignore[override]
+        self.reads += 1
+        return await super().monthly_totals(year, month)
+
+
+async def test_memory_cache_hit_skips_budget_ledger() -> None:
+    store = MemorySnapshotStore()
+    ledger = _CountingBudgetStore()
+    budget = BudgetController(monthly_budget=10_000, store=ledger, now=lambda: NOW)
+    params = {"id": "1"}
+    url = f"{BASE}{QUOTES}"
+    with respx.mock(assert_all_called=False) as router:
+        router.get(url).mock(return_value=httpx.Response(200, json=live_payload()))
+        async with CMCClient(
+            api_key="test-cmc-key",
+            base_url=BASE,
+            snapshot_store=store,
+            simulate_basic_tier=False,
+            budget_controller=budget,
+            sleep=_noop_sleep,
+            now=lambda: NOW,
+        ) as client:
+            await client.fetch(QUOTES, params)
+            reads_after_miss = ledger.reads
+            _, cached = await client.fetch(QUOTES, params)
+    assert reads_after_miss >= 1
+    assert ledger.reads == reads_after_miss
+    assert cached.cache_hit is True
+    assert cached.data_mode == "CACHED"
+
+
 async def test_l2_supabase_cache_hit_skips_http() -> None:
     params = {"id": "1"}
     key = cache_key(QUOTES, params)
@@ -264,10 +301,11 @@ async def test_snapshot_older_than_one_day_is_stale() -> None:
 
 
 async def test_simulated_basic_tier_uses_snapshot_without_http() -> None:
+    trending = "/v1/cryptocurrency/trending/latest"
     params = {"id": "1"}
-    stored = snapshot(OHLCV, params, NOW - timedelta(hours=2))
+    stored = snapshot(trending, params, NOW - timedelta(hours=2))
     store = MemorySnapshotStore({stored.cache_key: stored})
-    url = f"{BASE}{OHLCV}"
+    url = f"{BASE}{trending}"
     with respx.mock(assert_all_called=False) as router:
         route = router.get(url).mock(return_value=httpx.Response(200, json=live_payload()))
         async with CMCClient(
@@ -278,7 +316,7 @@ async def test_simulated_basic_tier_uses_snapshot_without_http() -> None:
             sleep=_noop_sleep,
             now=lambda: NOW,
         ) as client:
-            _payload, meta = await client.fetch(OHLCV, params, 120)
+            _payload, meta = await client.fetch(trending, params, 120)
     assert route.call_count == 0
     assert meta.data_mode == "VERIFIED_SNAPSHOT_FALLBACK"
     assert "1006" in (meta.limitation or "")

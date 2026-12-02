@@ -32,20 +32,74 @@ from app.services.budget import (
 
 CMC_KEY_HEADER = "X-CMC_PRO_API_KEY"
 RETRY_DELAYS_SECONDS = (1, 2, 4)
-# Basic-tier availability of the v5 entries below is not verified; waiting on the M4 probe.
+# Simulated Basic never calls these. A live 403 still degrades that scan.
+# OHLCV, k-line, price-performance, and market-pairs are not here: current docs
+# list them on Basic as well as Startup.
 STARTUP_ONLY_ENDPOINTS = frozenset(
     {
+        "/v1/cryptocurrency/listings/new",
         "/v1/cryptocurrency/trending/latest",
+        "/v1/cryptocurrency/trending/gainers-losers",
+        "/v1/cryptocurrency/trending/most-visited",
         "/v1/global-metrics/quotes/historical",
-        "/v2/cryptocurrency/ohlcv/historical",
-        "/v2/cryptocurrency/price-performance-stats/latest",
         "/v3/fear-and-greed/historical",
-        "/v4/dex/spot-pairs/latest",
+        "/v1/dex/tokens/trending/list",
+        "/v1/dex/new/list",
+        "/v1/dex/meme/list",
+        "/v1/dex/gainer-loser/list",
+        "/v1/dex/tokens/batch-query",
+        "/v1/dex/token/price/batch",
         "/v5/cryptocurrency/derivatives/market-pairs/list/latest",
         "/v5/derivatives/liquidations/quotes/latest",
         "/v5/exchange/derivatives/list",
         "/v5/real-world-assets/assets/list",
         "/v5/real-world-assets/map",
+        "/v1/cryptocurrency/airdrops",
+        "/v1/dex/holders/trend/list",
+    }
+)
+
+# Confirmed Startup+ on the current cryptocurrency reference. Basic, unknown,
+# and FORCE_SIMULATE_BASIC_TIER do not call these.
+BASIC_PLAN_RESTRICTED_ENDPOINTS = frozenset(
+    {
+        "/v1/cryptocurrency/listings/new",
+        "/v1/cryptocurrency/trending/latest",
+        "/v1/cryptocurrency/trending/gainers-losers",
+        "/v1/cryptocurrency/trending/most-visited",
+        "/v1/dex/tokens/trending/list",
+        "/v1/dex/new/list",
+        "/v1/dex/meme/list",
+        "/v1/dex/gainer-loser/list",
+        "/v1/dex/tokens/batch-query",
+        "/v1/dex/token/price/batch",
+        "/v1/cryptocurrency/airdrops",
+        "/v1/dex/holders/trend/list",
+    }
+)
+
+# The 2026-11-22 matrix denied the deprecated OHLCV path. Current docs list
+# these on Basic and Startup, so that stale row must not block either plan.
+BASIC_AND_STARTUP_ENDPOINTS = frozenset(
+    {
+        "/v1/k-line/points",
+        "/v1/k-line/candles",
+        "/v5/cryptocurrency/ohlcv/historical",
+        "/v2/cryptocurrency/ohlcv/historical",
+        "/v2/cryptocurrency/price-performance-stats/latest",
+        "/v2/cryptocurrency/market-pairs/latest",
+        "/v1/dex/platform/list",
+        "/v1/dex/platform/detail",
+        "/v1/dex/token",
+        "/v1/dex/token/price",
+        "/v1/dex/token/pools",
+        "/v1/dex/token-liquidity/query",
+        "/v1/dex/tokens/transactions",
+        "/v1/dex/security/detail",
+        "/v1/dex/search",
+        "/v1/dex/liquidity-change/list",
+        "/v4/dex/spot-pairs/latest",
+        "/v4/dex/pairs/quotes/latest",
     }
 )
 
@@ -238,6 +292,13 @@ class CMCClient:
     ) -> tuple[dict[str, object], FetchMeta]:
         key = cache_key(endpoint, params)
         private = bool(override_api_key)
+
+        # A memory hit already carries its expiry. Reading the credit ledger
+        # first turned every hot cache hit into a database round trip.
+        if not private and persist_snapshot and ttl_seconds is None:
+            l1_hit = self._l1.get(key, self._now())
+            if l1_hit is not None:
+                return l1_hit.payload, _cached_meta(l1_hit)
 
         if ttl_seconds is None:
             if private:

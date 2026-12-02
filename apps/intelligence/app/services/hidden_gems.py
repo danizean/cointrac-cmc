@@ -24,6 +24,16 @@ from app.adapters.normalizer import (
     quote_of,
 )
 from app.core.config import get_settings
+from app.quant.dex_profile import (
+    POOLS,
+    SECURITY,
+    DexContract,
+    contracts_from_info,
+    contracts_from_metadata,
+    parse_security,
+    parse_top_pool,
+    security_block_reason,
+)
 from app.quant.hidden_gems import (
     HIDDEN_GEM_SCORE_VERSION,
     CapabilityProfile,
@@ -99,7 +109,10 @@ logger = logging.getLogger("cointrac.hidden_gems")
 LISTINGS_ENDPOINT = "/v1/cryptocurrency/listings/latest"
 QUOTES_ENDPOINT = "/v2/cryptocurrency/quotes/latest"
 INFO_ENDPOINT = "/v2/cryptocurrency/info"
-OHLCV_ENDPOINT = "/v2/cryptocurrency/ohlcv/historical"
+# Id-based cryptocurrency candles. K-line candles (/v1/k-line/candles) are also
+# on Basic, but they take a DEX platform and token address rather than a CMC id.
+OHLCV_ENDPOINT = "/v5/cryptocurrency/ohlcv/historical"
+USD_CONVERT_ID = "2781"
 V3_QUOTES_HIST_ENDPOINT = "/v3/cryptocurrency/quotes/historical"
 DERIVATIVES_ENDPOINT = "/v5/cryptocurrency/derivatives/market-pairs/list/latest"
 
@@ -167,6 +180,10 @@ class _IngestItem:
     rs_btc_7d: float | None
     rs_btc_30d: float | None
     rs_eth_7d: float | None
+    contracts: tuple[DexContract, ...] = ()
+    dex_block: str | None = None
+    dex_pool_liquidity_usd: float | None = None
+    dex_sell_tax_pct: float | None = None
 
     def to_snapshot_input(
         self,
@@ -198,6 +215,9 @@ class _IngestItem:
             num_market_pairs=self.num_market_pairs,
             open_interest=open_interest,
             funding_rate_8h=funding_rate_8h,
+            dex_security_block=self.dex_block,
+            dex_pool_liquidity_usd=self.dex_pool_liquidity_usd,
+            dex_sell_tax_pct=self.dex_sell_tax_pct,
         )
 
 
@@ -744,6 +764,29 @@ class HiddenGemService:
                     if still_ok:
                         filtered_finalists.append(item)
                 finalist_list = filtered_finalists
+
+            if budget_state not in ("EMERGENCY", "CUTOFF") or override_cmc_key:
+                dex_credits = await self._enrich_dex(
+                    finalist_list[:20],
+                    override_cmc_key=override_cmc_key,
+                )
+                credits_used += dex_credits
+                kept: list[_IngestItem] = []
+                for item in finalist_list:
+                    if not item.dex_block:
+                        kept.append(item)
+                        continue
+                    rejections.append(
+                        {
+                            "scan_run_id": scan_run_id,
+                            "asset_id": item.asset_id,
+                            "rejection_stage": "HARD_GATE",
+                            "rejection_code": "DEX_SECURITY_RISK",
+                            "rejection_reason": item.dex_block,
+                            "observed_metrics": {},
+                        }
+                    )
+                finalist_list = kept
 
             if await self.store.is_cancel_requested(user_id, scan_run_id):
                 await self._mark_cancelled(user_id, scan_run_id, credits_used)
@@ -1510,7 +1553,91 @@ class HiddenGemService:
             rs_btc_7d=as_float(row.get("rs_btc_7d")),
             rs_btc_30d=as_float(row.get("rs_btc_30d")),
             rs_eth_7d=as_float(row.get("rs_eth_7d")),
+            contracts=contracts_from_metadata(asset_meta),
         )
+
+    async def _enrich_dex(
+        self,
+        finalists: list[_IngestItem],
+        *,
+        override_cmc_key: str | None,
+    ) -> int:
+        """Security and top-pool liquidity for finalists that already have a contract.
+
+        Each asset's two lookups run together, and at most six assets are in flight.
+        """
+        credits = 0
+        lock = asyncio.Lock()
+        sem = asyncio.Semaphore(6)
+
+        async def _one(item: _IngestItem) -> None:
+            nonlocal credits
+            if not item.contracts:
+                return
+            contract = item.contracts[0]
+
+            async def _pull(endpoint: str, params: dict[str, object], ttl: int) -> object:
+                try:
+                    return await self.deps.gateway.fetch(  # type: ignore[attr-defined]
+                        endpoint,
+                        params,
+                        ttl,
+                        override_cmc_key,
+                    )
+                except Exception as exc:
+                    return exc
+
+            async with sem:
+                security_result, pools_result = await asyncio.gather(
+                    _pull(
+                        SECURITY,
+                        {"platformName": contract.platform_name, "address": contract.address},
+                        3600,
+                    ),
+                    _pull(
+                        POOLS,
+                        {
+                            "platform": contract.platform_name,
+                            "address": contract.address,
+                            "size": 5,
+                        },
+                        900,
+                    ),
+                )
+            if isinstance(security_result, Exception):
+                logger.debug(
+                    "DEX security failed cid=%s err=%s",
+                    item.cmc_id,
+                    security_result.__class__.__name__,
+                )
+            elif isinstance(security_result, tuple):
+                security_payload, security_meta = security_result
+                if isinstance(security_meta, FetchMeta):
+                    async with lock:
+                        credits += security_meta.credit_cost
+                if isinstance(security_payload, dict):
+                    security = parse_security(security_payload)
+                    item.dex_block = security_block_reason(security)
+                    if security is not None:
+                        item.dex_sell_tax_pct = security.sell_tax_pct
+            if isinstance(pools_result, Exception):
+                logger.debug(
+                    "DEX pools failed cid=%s err=%s",
+                    item.cmc_id,
+                    pools_result.__class__.__name__,
+                )
+            elif isinstance(pools_result, tuple):
+                pools_payload, pools_meta = pools_result
+                if isinstance(pools_meta, FetchMeta):
+                    async with lock:
+                        credits += pools_meta.credit_cost
+                if isinstance(pools_payload, dict):
+                    pool = parse_top_pool(pools_payload)
+                    if pool is not None:
+                        item.dex_pool_liquidity_usd = pool.liquidity_usd
+
+        await asyncio.gather(*(_one(item) for item in finalists))
+        return credits
 
     async def _enrich_metadata(
         self,
@@ -1563,6 +1690,10 @@ class HiddenGemService:
                 new_tags = _tags_from_row(info)
                 if new_tags:
                     item.tags = new_tags
+                if isinstance(payload, dict) and item.cmc_id.isdigit():
+                    parsed_contracts = contracts_from_info(payload, int(item.cmc_id))
+                    if parsed_contracts:
+                        item.contracts = parsed_contracts
                 updates.append(
                     {
                         "canonical_provider": "coinmarketcap",
@@ -1579,6 +1710,14 @@ class HiddenGemService:
                             "category": info.get("category"),
                             "urls": info.get("urls") if isinstance(info.get("urls"), dict) else {},
                             "metadata_fetched_at": now.isoformat(),
+                            "contracts": [
+                                {
+                                    "platform_name": contract.platform_name,
+                                    "address": contract.address,
+                                    "platform_id": contract.platform_id,
+                                }
+                                for contract in item.contracts
+                            ],
                         },
                     }
                 )
@@ -1632,22 +1771,50 @@ class HiddenGemService:
                         item.asset_id, "OHLCV_1H", _HISTORICAL_1H_CACHE_TTL, now
                     )
 
-                if (
-                    not daily_bars
-                    and effective_profile == "STARTUP_CAPABILITY_PROFILE"
+                startup_history = (
+                    effective_profile == "STARTUP_CAPABILITY_PROFILE"
                     and (budget_state != "CUTOFF" or override_cmc_key)
+                )
+                hourly_task: asyncio.Task[object] | None = None
+                if (
+                    need_4h
+                    and not bars_1h
+                    and startup_history
+                    and not get_settings().force_simulate_basic_tier
                 ):
+                    hourly_task = asyncio.create_task(
+                        self.deps.gateway.fetch(  # type: ignore[attr-defined]
+                            OHLCV_ENDPOINT,
+                            {
+                                "id": str(item.cmc_id),
+                                "count": 168,
+                                "interval": "1h",
+                                "convert_id": USD_CONVERT_ID,
+                            },
+                            ttl_seconds=_HISTORICAL_1H_CACHE_TTL,
+                            override_api_key=override_cmc_key,
+                        )
+                    )
+
+                if not daily_bars and startup_history:
                     try:
                         payload, meta = await self.deps.gateway.fetch(  # type: ignore[attr-defined]
                             OHLCV_ENDPOINT,
-                            {"id": item.cmc_id, "count": 210, "interval": "1d", "convert": "USD"},
+                            {
+                                "id": str(item.cmc_id),
+                                "count": 210,
+                                "interval": "1d",
+                                "convert_id": USD_CONVERT_ID,
+                            },
                             ttl_seconds=_HISTORICAL_DAILY_CACHE_TTL,
                             override_api_key=override_cmc_key,
                         )
                         if isinstance(meta, FetchMeta):
                             async with lock:
                                 total_credits += meta.credit_cost
-                        parsed = parse_ohlcv_bars(payload, "USD").get(int(item.cmc_id), [])
+                        parsed = parse_ohlcv_bars(
+                            payload, "USD", cmc_id=int(item.cmc_id)
+                        ).get(int(item.cmc_id), [])
                         if parsed:
                             await self.store.upsert_historical_cache(
                                 item.asset_id,
@@ -1686,23 +1853,18 @@ class HiddenGemService:
                     except Exception as exc:
                         logger.debug("OHLCV daily failed cid=%s err=%s", item.cmc_id, exc)
 
-                if (
-                    need_4h
-                    and not bars_1h
-                    and effective_profile == "STARTUP_CAPABILITY_PROFILE"
-                    and (budget_state != "CUTOFF" or override_cmc_key)
-                ):
+                if hourly_task is not None:
                     try:
-                        p1h, m1h = await self.deps.gateway.fetch(  # type: ignore[attr-defined]
-                            OHLCV_ENDPOINT,
-                            {"id": item.cmc_id, "count": 168, "interval": "1h", "convert": "USD"},
-                            ttl_seconds=_HISTORICAL_1H_CACHE_TTL,
-                            override_api_key=override_cmc_key,
-                        )
+                        hourly_result = await hourly_task
+                        if not isinstance(hourly_result, tuple):
+                            raise TypeError("OHLCV 1h returned an unexpected payload")
+                        p1h, m1h = hourly_result
                         if isinstance(m1h, FetchMeta):
                             async with lock:
                                 total_credits += m1h.credit_cost
-                        parsed_1h = parse_ohlcv_bars(p1h, "USD").get(int(item.cmc_id), [])
+                        parsed_1h = parse_ohlcv_bars(
+                            p1h, "USD", cmc_id=int(item.cmc_id)
+                        ).get(int(item.cmc_id), [])
                         if parsed_1h:
                             await self.store.upsert_historical_cache(
                                 item.asset_id,

@@ -52,7 +52,14 @@ EXPENSIVE_ENDPOINTS: frozenset[str] = frozenset(
         "/v1/cryptocurrency/categories",
         "/v1/cryptocurrency/category",
         "/v2/cryptocurrency/ohlcv/historical",
+        "/v5/cryptocurrency/ohlcv/historical",
+        "/v1/k-line/points",
+        "/v1/k-line/candles",
+        "/v1/dex/security/detail",
+        "/v1/dex/token/pools",
+        "/v4/dex/spot-pairs/latest",
         "/v2/cryptocurrency/price-performance-stats/latest",
+        "/v2/cryptocurrency/market-pairs/latest",
         "/v5/cryptocurrency/derivatives/market-pairs/list/latest",
         "/v5/derivatives/liquidations/quotes/latest",
         "/v5/exchange/derivatives/list",
@@ -900,6 +907,7 @@ class BudgetController:
         self.explicit_ttl_multiplier: float | None = explicit_ttl_multiplier
         self.store: BudgetStore = store if store is not None else MemoryBudgetStore()
         self._now: Callable[[], datetime] = now or (lambda: datetime.now(UTC))
+        self._snapshot_flight: asyncio.Task[BudgetSnapshot] | None = None
 
     @classmethod
     def from_settings(
@@ -941,6 +949,18 @@ class BudgetController:
         )
 
     async def snapshot(self) -> BudgetSnapshot:
+        flight = self._snapshot_flight
+        if flight is not None:
+            return await flight
+        flight = asyncio.create_task(self._load_snapshot())
+        self._snapshot_flight = flight
+        try:
+            return await flight
+        finally:
+            if self._snapshot_flight is flight:
+                self._snapshot_flight = None
+
+    async def _load_snapshot(self) -> BudgetSnapshot:
         now = self._now()
         year, month = _month_key(now)
         try:

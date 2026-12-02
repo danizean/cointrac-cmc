@@ -5,7 +5,7 @@ import { resolveServerPlatformRole } from "@/lib/supabase/server";
 
 async function AdminAccessGate({ children }: { children: ReactNode }) {
   const roleStatus = await resolveServerPlatformRole();
-  if (roleStatus === "user") {
+  if (roleStatus !== "super_admin") {
     redirect("/app");
   }
   return <>{children}</>;

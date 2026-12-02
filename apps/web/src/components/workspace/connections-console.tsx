@@ -32,7 +32,8 @@ import {
   type McpStatusPayload,
   type UsagePayload,
 } from "@/lib/control-plane-api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { CONTROL_PLANE_FRESH_MS } from "@/lib/control-plane-prefetch";
+import { deskCacheFresh, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
 type TransportMode = "local" | "remote";
 type ClientPresetId = "universal" | "web" | "cli" | "curl";
@@ -182,6 +183,7 @@ export function ConnectionsConsole() {
         writeDeskCache(KEYS_CACHE_KEY, keysRes.data);
       }
       const nextUsage = usageRes.ok ? usageRes.data : null;
+      if (usageRes.ok) writeDeskCache("control-plane:usage", usageRes.data);
 
       const payload: ConnectionsCachedPayload = {
         mcpStatus: nextStatus,
@@ -217,7 +219,11 @@ export function ConnectionsConsole() {
     mountedRef.current = true;
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void Promise.resolve().then(() => void loadAll(false));
+      if (deskCacheFresh(CONNECTIONS_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
+        setInitialFetchDone(true);
+      } else {
+        void Promise.resolve().then(() => void loadAll(false));
+      }
     }
     return () => {
       mountedRef.current = false;

@@ -36,9 +36,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
 export function CommandPalette({
   open,
   onOpenChange,
+  bindGlobalShortcut = true,
 }: {
   open: boolean;
   onOpenChange: (next: boolean) => void;
+  bindGlobalShortcut?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -72,6 +74,7 @@ export function CommandPalette({
   );
 
   useEffect(() => {
+    if (!bindGlobalShortcut) return;
     const onGlobalKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -96,7 +99,7 @@ export function CommandPalette({
     };
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [open, onOpenChange, closePalette]);
+  }, [bindGlobalShortcut, open, onOpenChange, closePalette]);
 
   useEffect(() => {
     if (!open) return;

@@ -127,7 +127,7 @@ export function DocsView() {
           >
             {[
               { href: "#api", label: locale === "id" ? "REST Intelijen (11)" : "REST Intelligence (11)" },
-              { href: "#hidden-gems-api", label: "Hidden Gem V1.2 API" },
+              { href: "#hidden-gems-api", label: locale === "id" ? "API Hidden Gem" : "Hidden Gem API" },
               { href: "#guides", label: locale === "id" ? "Panduan & Kontrak" : "Guides & Contracts" },
               { href: "#status-meanings", label: locale === "id" ? "Status Respons" : "Response Statuses" },
             ].map((item) => (
@@ -291,8 +291,8 @@ export function DocsView() {
               className="text-2xl font-semibold tracking-[-0.02em] text-foreground"
             >
               {locale === "id"
-                ? "Endpoint Hidden Gem Discovery V1.2"
-                : "Hidden Gem Discovery V1.2 Endpoints"}
+                ? "Endpoint Hidden Gem Discovery"
+                : "Hidden Gem Discovery Endpoints"}
             </h2>
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
               {locale === "id"
@@ -427,8 +427,8 @@ export function DocsView() {
                 status: "TIER_RESTRICTED",
                 desc:
                   locale === "id"
-                    ? "Paket CoinMarketCap saat ini tidak mengizinkan endpoint tersebut (mis. OHLCV historis tanpa BYOK)."
-                    : "The active CoinMarketCap key tier cannot query this endpoint (for example 365d OHLCV without BYOK).",
+                    ? "Paket CoinMarketCap menolak endpoint itu. Trending, listing baru, airdrop, dan tren holder hanya Startup. OHLCV harian boleh dipanggil Basic dan Startup; HTTP 403 yang benar tetap TIER_RESTRICTED."
+                    : "The CoinMarketCap plan rejected that endpoint. Trending, new listings, airdrops, and holder trend are Startup-only. Daily OHLCV is allowed on Basic and Startup; a real HTTP 403 is still TIER_RESTRICTED.",
               },
               {
                 status: "INSUFFICIENT_DATA",

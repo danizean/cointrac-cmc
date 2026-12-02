@@ -18,7 +18,8 @@ import {
   updateMyDisplayName,
   type AuthProfilePayload,
 } from "@/lib/control-plane-api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { CONTROL_PLANE_FRESH_MS } from "@/lib/control-plane-prefetch";
+import { deskCacheFresh, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
 const PROFILE_CACHE_KEY = "control-plane:profile";
 
@@ -83,7 +84,11 @@ export function SettingsConsole() {
     mountedRef.current = true;
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void Promise.resolve().then(() => void loadProfile(false));
+      if (deskCacheFresh(PROFILE_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
+        setInitialFetchDone(true);
+      } else {
+        void Promise.resolve().then(() => void loadProfile(false));
+      }
     }
     return () => {
       mountedRef.current = false;

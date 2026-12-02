@@ -12,6 +12,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { Badge, Button, Card, ErrorNotice, PageHeader } from "@/components/ui/primitives";
+import { nearestRankPercentile, sharePct, SLOW_LATENCY_MS } from "@/lib/admin-performance";
 import type { AIUsageLogItem, PlatformRequestLogItem } from "@/lib/control-plane-api";
 import { useAdminData } from "./admin-context";
 import { AdminAccessBarrier } from "./admin-guard";
@@ -51,6 +52,7 @@ export function AdminAuditView() {
   const [statusFilter, setStatusFilter] = useState<LogStatusFilter>("ALL");
   const [surfaceFilter, setSurfaceFilter] = useState<SurfaceFilter>("ALL");
   const [query, setQuery] = useState("");
+  const [slowOnly, setSlowOnly] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AIUsageLogItem | null>(null);
   const [selectedApiLog, setSelectedApiLog] = useState<PlatformRequestLogItem | null>(null);
 
@@ -92,6 +94,7 @@ export function AdminAuditView() {
   const filteredLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return logs.filter((l) => {
+      if (slowOnly && l.latency_ms < SLOW_LATENCY_MS) return false;
       if (statusFilter !== "ALL" && l.status !== statusFilter) return false;
       if (!q) return true;
       const haystack = [
@@ -107,11 +110,12 @@ export function AdminAuditView() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [logs, query, statusFilter]);
+  }, [logs, query, slowOnly, statusFilter]);
 
   const filteredApiLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
     return apiLogs.filter((l) => {
+      if (slowOnly && l.latency_ms < SLOW_LATENCY_MS) return false;
       if (surfaceFilter === "ERROR" && l.status_code < 400) return false;
       if (surfaceFilter !== "ALL" && surfaceFilter !== "ERROR" && l.surface !== surfaceFilter) {
         return false;
@@ -130,7 +134,7 @@ export function AdminAuditView() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [apiLogs, query, surfaceFilter]);
+  }, [apiLogs, query, slowOnly, surfaceFilter]);
 
   const title = isId ? "Log Audit & Telemetri" : "Audit & Telemetry Logs";
   const description = isId
@@ -254,6 +258,18 @@ export function AdminAuditView() {
             </div>
           )}
 
+          <button
+            type="button"
+            aria-pressed={slowOnly}
+            onClick={() => setSlowOnly((value) => !value)}
+            className={`inline-flex min-h-10 shrink-0 cursor-pointer items-center rounded-full border px-3 font-mono text-xs font-semibold ${
+              slowOnly
+                ? "border-warning/50 bg-warning-soft text-warning"
+                : "border-border bg-background/70 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {isId ? "Lambat ≥2 dtk" : "Slow ≥2s"}
+          </button>
           <div className="relative w-full lg:max-w-sm">
             <Search
               className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -278,6 +294,43 @@ export function AdminAuditView() {
           </div>
         </div>
       </Card>
+
+      {(() => {
+        const visible = streamTab === "api" ? filteredApiLogs : filteredLogs;
+        const p95 = nearestRankPercentile(
+          visible.map((row) => row.latency_ms),
+          95,
+        );
+        const incidents =
+          streamTab === "api"
+            ? filteredApiLogs.filter((row) => row.status_code >= 400).length
+            : filteredLogs.filter((row) => row.status === "ERROR" || row.status === "RATE_LIMITED").length;
+        const incidentRate = sharePct(incidents, visible.length);
+        return (
+          <div className="grid grid-cols-3 gap-3">
+            <Card className="p-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+                {isId ? "Sampel terlihat" : "Visible sample"}
+              </p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">{visible.length}</p>
+            </Card>
+            <Card className="p-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">p95</p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+                {p95 !== null ? `${p95} ms` : "—"}
+              </p>
+            </Card>
+            <Card className="p-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+                {streamTab === "api" ? (isId ? "HTTP ≥400" : "HTTP ≥400") : isId ? "Error / 429" : "Error / 429"}
+              </p>
+              <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground">
+                {incidentRate !== null ? `${incidentRate}%` : "—"}
+              </p>
+            </Card>
+          </div>
+        );
+      })()}
 
       {/* Audit Log Table */}
       <Card className="overflow-hidden">
@@ -352,7 +405,13 @@ export function AdminAuditView() {
                       <td className="px-4 py-3 text-right text-foreground">
                         {log.credit_cost}
                       </td>
-                      <td className="px-4 py-3 text-right text-muted-foreground">
+                      <td
+                        className={`px-4 py-3 text-right ${
+                          log.latency_ms >= SLOW_LATENCY_MS
+                            ? "font-semibold text-warning"
+                            : "text-muted-foreground"
+                        }`}
+                      >
                         {log.latency_ms} ms
                       </td>
                       <td className="px-4 py-3 text-right text-subtle-foreground">
@@ -418,7 +477,13 @@ export function AdminAuditView() {
                     <td className="px-4 py-3 text-right text-foreground">
                       {log.total_tokens.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 text-right text-muted-foreground">
+                    <td
+                      className={`px-4 py-3 text-right ${
+                        log.latency_ms >= SLOW_LATENCY_MS
+                          ? "font-semibold text-warning"
+                          : "text-muted-foreground"
+                      }`}
+                    >
                       {log.latency_ms} ms
                     </td>
                     <td className="px-4 py-3 text-right text-subtle-foreground">

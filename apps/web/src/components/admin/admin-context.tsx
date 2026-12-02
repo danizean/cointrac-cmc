@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -20,6 +21,7 @@ interface AdminDataContextValue {
 }
 
 const AdminDataContext = createContext<AdminDataContextValue | null>(null);
+const ADMIN_POLL_MS = 30_000;
 
 export function AdminDataProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AdminAIOverviewPayload | null>(null);
@@ -27,10 +29,14 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<{ status: number; message: string } | null>(null);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+  const inflight = useRef(false);
 
   const refresh = useCallback(async () => {
+    if (inflight.current) return;
+    inflight.current = true;
     setRefreshing(true);
     const res = await fetchAdminAiOverview();
+    inflight.current = false;
     setRefreshing(false);
     setLoading(false);
     if (!res.ok) {
@@ -59,6 +65,14 @@ export function AdminDataProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void refresh();
+    }, ADMIN_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [refresh]);
 
   return (
     <AdminDataContext.Provider

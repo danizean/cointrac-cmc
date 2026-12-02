@@ -210,6 +210,25 @@ class MoverRow(StrictModel):
             "24h/7d/30d returns (not a confirmed reversal signal)."
         ),
     )
+    trending_rank: int | None = Field(
+        default=None,
+        ge=1,
+        description="1-based rank in CMC trending/latest for the 24h window. Null when absent.",
+    )
+    gainer_rank: int | None = Field(
+        default=None,
+        ge=1,
+        description="1-based rank in CMC trending gainers for 24h. Null when absent.",
+    )
+    most_visited_rank: int | None = Field(
+        default=None,
+        ge=1,
+        description="1-based rank in CMC most-visited for 24h. Null when absent.",
+    )
+    newly_listed: bool | None = Field(
+        default=None,
+        description="True when the id is in the latest CMC new-listings window.",
+    )
 
 
 class ScanMoversData(StrictModel):
@@ -308,6 +327,50 @@ class PricePerformance(StrictModel):
     percent_change: FiniteFloat | None = None
 
 
+class DexContractData(StrictModel):
+    platform_name: str
+    address: str
+    platform_id: int | None = None
+
+
+class DexSecurityData(StrictModel):
+    security_level: str | None = None
+    buy_tax: str | None = None
+    sell_tax: str | None = None
+    sell_tax_pct: FiniteFloat | None = None
+    honeypot_status: str | None = None
+    mintable_status: str | None = None
+    freezable_status: str | None = None
+    rug_pull_status: str | None = None
+    fake_token_status: str | None = None
+    source: str | None = None
+
+
+class DexPoolData(StrictModel):
+    pool_address: str | None = None
+    exchange_name: str | None = None
+    liquidity_usd: FiniteFloat | None = None
+
+
+class DexProfileData(StrictModel):
+    contracts: list[DexContractData] = Field(default_factory=list)
+    security: DexSecurityData | None = None
+    top_pool: DexPoolData | None = None
+    block_reason: str | None = None
+
+
+class AirdropSignal(StrictModel):
+    status: str
+    project_name: str | None = None
+    end_date: str | None = None
+
+
+class HolderTrendData(StrictModel):
+    holders: FiniteFloat | None = None
+    top10_holding_ratio: FiniteFloat | None = None
+    top100_holding_ratio: FiniteFloat | None = None
+
+
 class AnalyzeAssetData(StrictModel):
     symbol: str
     cmc_id: int | None = None
@@ -343,6 +406,9 @@ class AnalyzeAssetData(StrictModel):
     annualized_volatility: FiniteFloat | None = None
     max_drawdown: FiniteFloat | None = None
     price_performance: list[PricePerformance] = Field(default_factory=list)
+    dex: DexProfileData | None = None
+    airdrop: AirdropSignal | None = None
+    holder_trend: HolderTrendData | None = None
 
 
 class AnalyzeMomentumInput(StrictModel):
@@ -516,6 +582,50 @@ class MarketRegimeData(StrictModel):
     dominant_signals: list[str] = Field(default_factory=list)
     conflicting_signals: list[str] = Field(default_factory=list)
     rationale: list[str] = Field(default_factory=list)
+
+
+class AltcoinSeasonCoin(StrictModel):
+    cmc_id: int | None = None
+    symbol: str
+    name: str
+    market_cap: FiniteFloat | None = None
+    return_90d_pct: FiniteFloat
+    excess_vs_btc_90d_pct: FiniteFloat
+
+
+class AltcoinSeasonHorizon(StrictModel):
+    horizon: Literal["7d", "30d", "90d"]
+    sample_size: int = Field(ge=0)
+    outperforming_count: int = Field(ge=0)
+    index: FiniteFloat | None = None
+    benchmark_return_pct: FiniteFloat | None = None
+
+
+class AltcoinSeasonExclusions(StrictModel):
+    verified_stablecoin: int = Field(default=0, ge=0)
+    wrapped_asset: int = Field(default=0, ge=0)
+    tokenized_equity_rwa: int = Field(default=0, ge=0)
+    leveraged_token: int = Field(default=0, ge=0)
+    missing_market_cap: int = Field(default=0, ge=0)
+    missing_90d_return: int = Field(default=0, ge=0)
+
+
+class AltcoinSeasonData(StrictModel):
+    quote_currency: str
+    index: FiniteFloat | None = None
+    season: Literal["ALTCOIN_SEASON", "BITCOIN_SEASON", "NEUTRAL"] | None = None
+    sample_size: int = Field(ge=0)
+    target_sample_size: int = Field(ge=1)
+    minimum_sample_size: int = Field(ge=1)
+    outperforming_count: int = Field(ge=0)
+    btc_return_90d_pct: FiniteFloat | None = None
+    median_alt_return_90d_pct: FiniteFloat | None = None
+    altcoin_season_min_index: FiniteFloat
+    bitcoin_season_max_index: FiniteFloat
+    horizons: list[AltcoinSeasonHorizon] = Field(default_factory=list)
+    leaders: list[AltcoinSeasonCoin] = Field(default_factory=list)
+    laggards: list[AltcoinSeasonCoin] = Field(default_factory=list)
+    exclusions: AltcoinSeasonExclusions = Field(default_factory=AltcoinSeasonExclusions)
 
 
 class SectorRotationInput(StrictModel):

@@ -630,7 +630,7 @@ async def test_phase7_mcp_contract_14_tools_schemas_and_error_safety() -> None:
     from mcp.server.mcpserver.exceptions import ToolError
 
     tools = await mcp.list_tools()
-    assert len(tools) == 14
+    assert len(tools) == 15
     registered_names = {t.name for t in tools}
     for t in tools:
         assert t.description and len(t.description) > 20

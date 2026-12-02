@@ -12,13 +12,16 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { StatusIndicator } from "@/components/status-badges";
 import { Badge, Button, Card, ErrorNotice, PageHeader } from "@/components/ui/primitives";
+import { formatAgeSeconds, isNearQuota, quotaPressure } from "@/lib/admin-performance";
 import type { AdminDailySeriesPoint } from "@/lib/control-plane-api";
 import { useAdminData } from "./admin-context";
 import { AdminAccessBarrier } from "./admin-guard";
+
+type TrendMode = "ai" | "traffic" | "credits";
 
 function formatShortDate(dateUtc: string, locale: "en" | "id"): string {
   const parts = dateUtc.split("-");
@@ -41,10 +44,19 @@ function DailyActivityChart({
   locale: "en" | "id";
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const maxRequests = useMemo(
-    () => Math.max(1, ...series.map((d) => d.requests + d.rate_limited + d.errors)),
-    [series],
+  const [mode, setMode] = useState<TrendMode>("ai");
+  const totals = useMemo(
+    () =>
+      series.map((point) => {
+        if (mode === "traffic") {
+          return (point.mcp_requests ?? 0) + (point.rest_requests ?? 0) + (point.playground_requests ?? 0);
+        }
+        if (mode === "credits") return point.api_credits ?? 0;
+        return point.requests + point.rate_limited + point.errors;
+      }),
+    [mode, series],
   );
+  const maxRequests = useMemo(() => Math.max(1, ...totals), [totals]);
   const activeIdx = hoveredIdx ?? (series.length > 0 ? series.length - 1 : null);
   const activePoint = activeIdx !== null ? series[activeIdx] ?? null : null;
 
@@ -53,13 +65,31 @@ function DailyActivityChart({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
         <div>
           <h2 className="text-sm font-semibold text-foreground">
-            {isId ? "Tren Permintaan & Efisiensi Cache (14 Hari UTC)" : "14-Day Request & Cache Trend (UTC)"}
+            {isId ? "Tren 14 Hari (UTC)" : "14-Day Trend (UTC)"}
           </h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {isId
-              ? "Perbandingan permintaan live AI, cache hit hemat token, dan blokir rate-limit harian."
-              : "Live Muse Spark calls vs zero-token cache hits and rate-limit / error events."}
-          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={isId ? "Mode tren" : "Trend mode"}>
+            {(
+              [
+                { id: "ai", en: "AI", idLabel: "AI" },
+                { id: "traffic", en: "MCP / REST", idLabel: "MCP / REST" },
+                { id: "credits", en: "CMC credits", idLabel: "Kredit CMC" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={mode === item.id}
+                onClick={() => setMode(item.id)}
+                className={`min-h-8 cursor-pointer rounded-full border px-2.5 font-mono text-[11px] font-semibold ${
+                  mode === item.id
+                    ? "border-primary/45 bg-primary/14 text-link"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {isId ? item.idLabel : item.en}
+              </button>
+            ))}
+          </div>
         </div>
 
         {activePoint ? (
@@ -68,14 +98,26 @@ function DailyActivityChart({
               {formatShortDate(activePoint.date_utc, locale)}
             </span>
             <span className="text-muted-foreground">·</span>
-            <span className="text-link">{activePoint.requests} req</span>
-            <span className="text-positive">{activePoint.cached} cached</span>
-            {activePoint.rate_limited > 0 ? (
-              <span className="text-warning">{activePoint.rate_limited} 429</span>
-            ) : null}
-            <span className="text-muted-foreground">
-              {activePoint.tokens.toLocaleString()} tok (${activePoint.estimated_cost_usd.toFixed(4)})
-            </span>
+            {mode === "ai" ? (
+              <>
+                <span className="text-link">{activePoint.requests} req</span>
+                <span className="text-positive">{activePoint.cached} cached</span>
+                {activePoint.rate_limited > 0 ? (
+                  <span className="text-warning">{activePoint.rate_limited} 429</span>
+                ) : null}
+                <span className="text-muted-foreground">
+                  {activePoint.tokens.toLocaleString()} tok (${activePoint.estimated_cost_usd.toFixed(4)})
+                </span>
+              </>
+            ) : mode === "traffic" ? (
+              <>
+                <span className="text-link">{activePoint.mcp_requests ?? 0} MCP</span>
+                <span className="text-positive">{activePoint.rest_requests ?? 0} REST</span>
+                <span className="text-muted-foreground">{activePoint.playground_requests ?? 0} UI</span>
+              </>
+            ) : (
+              <span className="text-link">{activePoint.api_credits ?? 0} cr</span>
+            )}
           </div>
         ) : null}
       </div>
@@ -88,12 +130,28 @@ function DailyActivityChart({
           aria-label={isId ? "Grafik permintaan AI 14 hari terakhir" : "14-day AI requests bar chart"}
         >
           {series.map((point, idx) => {
-            const totalEvents = point.requests + point.rate_limited + point.errors;
+            const mcp = point.mcp_requests ?? 0;
+            const rest = point.rest_requests ?? 0;
+            const playground = point.playground_requests ?? 0;
+            const credits = point.api_credits ?? 0;
             const liveNonCached = Math.max(0, point.requests - point.cached);
+            const warn = point.rate_limited + point.errors;
+            const segments =
+              mode === "traffic"
+                ? [
+                    { value: mcp, className: "bg-primary" },
+                    { value: rest, className: "bg-positive" },
+                    { value: playground, className: "bg-foreground/35" },
+                  ]
+                : mode === "credits"
+                  ? [{ value: credits, className: "bg-primary" }]
+                  : [
+                      { value: liveNonCached, className: "bg-primary" },
+                      { value: point.cached, className: "bg-positive" },
+                      { value: warn, className: "bg-warning" },
+                    ];
+            const totalEvents = segments.reduce((sum, segment) => sum + segment.value, 0);
             const totalPct = Math.max(totalEvents > 0 ? 8 : 3, Math.round((totalEvents / maxRequests) * 100));
-            const cachedPct = totalEvents > 0 ? Math.round((point.cached / totalEvents) * 100) : 0;
-            const livePct = totalEvents > 0 ? Math.round((liveNonCached / totalEvents) * 100) : 0;
-            const warnPct = Math.max(0, 100 - cachedPct - livePct);
             const isSelected = activeIdx === idx;
 
             return (
@@ -117,28 +175,17 @@ function DailyActivityChart({
                     }`}
                     style={{ height: `${totalPct}%` }}
                   >
-                    {totalEvents > 0 ? (
-                      <>
-                        {livePct > 0 ? (
-                          <div
-                            className="w-full bg-primary"
-                            style={{ height: `${livePct}%` }}
-                          />
-                        ) : null}
-                        {cachedPct > 0 ? (
-                          <div
-                            className="w-full bg-positive"
-                            style={{ height: `${cachedPct}%` }}
-                          />
-                        ) : null}
-                        {warnPct > 0 ? (
-                          <div
-                            className="w-full bg-warning"
-                            style={{ height: `${warnPct}%` }}
-                          />
-                        ) : null}
-                      </>
-                    ) : null}
+                    {totalEvents > 0
+                      ? segments.map((segment) =>
+                          segment.value > 0 ? (
+                            <div
+                              key={segment.className}
+                              className={`w-full ${segment.className}`}
+                              style={{ height: `${Math.round((segment.value / totalEvents) * 100)}%` }}
+                            />
+                          ) : null,
+                        )
+                      : null}
                   </div>
                 </div>
                 <span
@@ -154,18 +201,42 @@ function DailyActivityChart({
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-primary" />
-            {isId ? "Panggilan Muse Live" : "Live Muse Calls"}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-positive" />
-            {isId ? "Cache Hit (0 Token)" : "Cache Hit (0 Tokens)"}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-[3px] bg-warning" />
-            {isId ? "Rate Limit / Error" : "Rate Limit / Error"}
-          </span>
+          {mode === "traffic" ? (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-primary" />
+                MCP
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-positive" />
+                REST
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-foreground/35" />
+                Playground
+              </span>
+            </>
+          ) : mode === "credits" ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-[3px] bg-primary" />
+              {isId ? "Kredit CMC harian" : "Daily CMC credits"}
+            </span>
+          ) : (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-primary" />
+                {isId ? "Panggilan Muse Live" : "Live Muse Calls"}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-positive" />
+                {isId ? "Cache Hit (0 Token)" : "Cache Hit (0 Tokens)"}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-[3px] bg-warning" />
+                {isId ? "Rate Limit / Error" : "Rate Limit / Error"}
+              </span>
+            </>
+          )}
         </div>
       </div>
     </Card>
@@ -175,7 +246,15 @@ function DailyActivityChart({
 export function AdminOverviewView() {
   const { locale } = useAppPreferences();
   const isId = locale === "id";
-  const { data, loading, refreshing, error, refresh } = useAdminData();
+  const { data, loading, refreshing, error, refresh, lastUpdatedAt } = useAdminData();
+  const [nowMs, setNowMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now());
+    tick();
+    const id = window.setInterval(tick, 5000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const title = isId ? "Ringkasan Eksekutif" : "Executive Overview";
   const description = isId
@@ -209,6 +288,11 @@ export function AdminOverviewView() {
   const recentIssues = data.recent_logs
     .filter((log) => log.status === "RATE_LIMITED" || log.status === "ERROR")
     .slice(0, 5);
+  const quotaWatch = [...users]
+    .filter((user) => isNearQuota(user))
+    .sort((a, b) => quotaPressure(b).peak - quotaPressure(a).peak)
+    .slice(0, 6);
+  const ageSeconds = lastUpdatedAt !== null && nowMs !== null ? formatAgeSeconds(lastUpdatedAt, nowMs) : null;
 
   return (
     <div className="space-y-6">
@@ -224,6 +308,11 @@ export function AdminOverviewView() {
               <Cpu className="h-3.5 w-3.5 text-link" aria-hidden="true" />
               <span>{isId ? "Atur Mesin AI" : "Runtime Policy"}</span>
             </Link>
+            {ageSeconds !== null ? (
+              <span className="font-mono text-[11px] text-muted-foreground">
+                {isId ? `Diperbarui ${ageSeconds} dtk lalu · otomatis 30 dtk` : `Updated ${ageSeconds}s ago · auto 30s`}
+              </span>
+            ) : null}
             <Button
               variant="primary"
               size="md"
@@ -367,6 +456,60 @@ export function AdminOverviewView() {
         </Card>
       </div>
 
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+            {isId ? "p95 latensi AI" : "AI p95 latency"}
+          </p>
+          <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
+            {summary.p95_latency_ms != null ? `${summary.p95_latency_ms} ms` : "—"}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {summary.slow_requests_30d ?? 0} {isId ? "lambat ≥2 dtk / 30h" : "slow ≥2s / 30d"}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+            {isId ? "Error rate AI" : "AI error rate"}
+          </p>
+          <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
+            {summary.error_rate_pct != null ? `${summary.error_rate_pct}%` : "—"}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {summary.error_count_30d ?? 0} {isId ? "error · di luar cache hit" : "errors · outside cache hits"}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+            {isId ? "p95 latensi API" : "API p95 latency"}
+          </p>
+          <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-foreground">
+            {platformSummary?.p95_latency_ms != null ? `${platformSummary.p95_latency_ms} ms` : "—"}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {platformSummary?.slow_requests_30d ?? 0} {isId ? "lambat · rata-rata" : "slow · avg"}{" "}
+            {platformSummary?.avg_latency_ms != null ? `${platformSummary.avg_latency_ms} ms` : "—"}
+          </p>
+        </Card>
+        <Card className="p-4">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-subtle-foreground">
+            {isId ? "Kredit CMC hari ini" : "CMC credits today"}
+          </p>
+          <p className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-link">
+            {(platformSummary?.credits_today ?? 0).toLocaleString()}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {platformSummary?.error_rate_pct != null
+              ? `${platformSummary.error_rate_pct}% ${isId ? "error API" : "API errors"}`
+              : isId
+                ? "Belum ada sampel API"
+                : "No API samples"}
+            {" · "}
+            {(platformSummary?.cmc_credits_30d ?? 0).toLocaleString()} / 30d
+          </p>
+        </Card>
+      </div>
+
       {/* Platform-Wide Remote MCP & REST API Telemetry (30d) */}
       {platformSummary ? (
         <Card className="p-5 sm:p-6">
@@ -487,6 +630,61 @@ export function AdminOverviewView() {
       {series.length > 0 ? (
         <DailyActivityChart series={series} isId={isId} locale={locale} />
       ) : null}
+
+      <Card className="overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3.5">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              {isId ? "Tekanan kuota hari ini" : "Quota pressure today"}
+            </h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {isId
+                ? "Akun yang sudah memakai 80% atau lebih dari batas permintaan atau token harian."
+                : "Accounts at 80% or more of today's request or token cap."}
+            </p>
+          </div>
+          <Link
+            href="/app/admin/users?segment=near_limit"
+            className="font-mono text-[11px] font-semibold text-link hover:underline"
+          >
+            {isId ? "Kelola" : "Manage"}
+          </Link>
+        </div>
+        {quotaWatch.length === 0 ? (
+          <p className="px-4 py-5 text-xs text-muted-foreground">
+            {isId
+              ? `${summary.ai_paused_users ?? 0} akun AI dijeda. Tidak ada akun yang menekan batas harian.`
+              : `${summary.ai_paused_users ?? 0} AI-paused accounts. Nobody is pressing today's cap.`}
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {quotaWatch.map((user) => {
+              const pressure = quotaPressure(user);
+              const pct = Math.min(100, Math.round(pressure.peak * 100));
+              return (
+                <li key={user.user_id}>
+                  <Link
+                    href={`/app/admin/users?search=${encodeURIComponent(user.email ?? user.user_id)}`}
+                    className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-muted/40"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs font-semibold text-foreground">
+                        {user.email ?? user.user_id.slice(0, 12)}
+                      </p>
+                      <p className="font-mono text-[11px] text-subtle-foreground">
+                        {user.used_today_requests}/{user.effective_daily_requests_limit} req ·{" "}
+                        {user.used_today_tokens.toLocaleString()}/
+                        {user.effective_daily_tokens_limit.toLocaleString()} tok
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs font-semibold text-warning">{pct}%</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
 
       {/* Bottom Operational Insights */}
       <div className="grid gap-5 lg:grid-cols-3">

@@ -305,7 +305,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       colSignal: "Signal",
       actionPlaygroundTitle: "Interactive MCP Playground",
       actionPlaygroundDesc:
-        "Execute 4 one-click judge presets or any of the 10 REST tools with JSON and evidence inspection.",
+        "Execute 4 one-click judge presets or any of the 11 REST tools with JSON and evidence inspection.",
       actionEvidenceTitle: "CMC Evidence Inspector",
       actionEvidenceDesc:
         "Audit exact CoinMarketCap endpoints, UTC timestamps, credit spend, and sanitized excerpts.",
@@ -328,10 +328,10 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     playground: {
       badge: "MCP tool studio",
       title: "Playground",
-      desc: "Inspect the 10 REST tools and the four presets. A signed-in session is required to execute. The result is the evidence envelope returned by the engine.",
+      desc: "Inspect the 11 REST tools and the four presets. A signed-in session is required to execute. The result is the evidence envelope returned by the engine.",
       presetsHeading: "Presets",
       presetsHint: "Execution uses your verified session.",
-      toolRunnerLabel: "REST Tool Runner (10 tools)",
+      toolRunnerLabel: "REST Tool Runner (11 tools)",
       quoteCurrency: "Quote Currency",
       symbolsLabel: "Symbols (comma-separated)",
       assetSymbolLabel: "Asset Symbol",
@@ -413,7 +413,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       openApiBtn: "FastAPI OpenAPI /docs",
       snippetsHeading: "Quickstart Configs & Clients",
       copySnippet: "Copy snippet",
-      toolsHeading: "14 MCP tools, 10+ REST routes",
+      toolsHeading: "15 MCP tools, 11 REST routes",
       toolsHint: "Single source of truth · Canonical EvidenceEnvelope[T]",
       colMcpTool: "MCP Tool",
       colRestEndpoint: "REST Endpoint",
@@ -519,13 +519,13 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       colSignal: "Sinyal",
       actionPlaygroundTitle: "Interactive MCP Playground",
       actionPlaygroundDesc:
-        "Jalankan 4 preset 1-klik atau pilih 10 tool REST dengan inspeksi JSON dan bukti API.",
+        "Jalankan 4 preset 1-klik atau pilih 11 tool REST dengan inspeksi JSON dan bukti API.",
       actionEvidenceTitle: "Inspektor Bukti CMC",
       actionEvidenceDesc:
         "Audit endpoint CoinMarketCap, timestamp UTC, biaya kredit, dan cuplikan data tersanitasi.",
       actionConnectTitle: "Hubungkan Claude, Cursor & Bot",
       actionConnectDesc:
-        "Salin konfigurasi MCP Streamable HTTP/stdio, skrip bot Python, dan referensi 14 tool lengkap.",
+        "Salin konfigurasi MCP Streamable HTTP/stdio, skrip bot Python, dan referensi 15 tool lengkap.",
       feedUnavailable: "Feed intelijen live tidak tersedia",
       positive: "Positif",
       rwaSpotlight: "Sorotan RWA",
@@ -542,10 +542,10 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     playground: {
       badge: "Studio tool MCP",
       title: "Playground",
-      desc: "Periksa 10 tool REST dan empat preset. Sesi yang sudah masuk diperlukan untuk menjalankan. Hasilnya adalah amplop bukti yang dikembalikan mesin.",
+      desc: "Periksa 11 tool REST dan empat preset. Sesi yang sudah masuk diperlukan untuk menjalankan. Hasilnya adalah amplop bukti yang dikembalikan mesin.",
       presetsHeading: "Preset",
       presetsHint: "Eksekusi memakai sesi terverifikasi Anda.",
-      toolRunnerLabel: "Eksekutor Tool REST (10 tool)",
+      toolRunnerLabel: "Eksekutor Tool REST (11 tool)",
       quoteCurrency: "Mata Uang Kuotasi",
       symbolsLabel: "Simbol Aset (pisah koma)",
       assetSymbolLabel: "Simbol Aset",
@@ -627,7 +627,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
       openApiBtn: "FastAPI OpenAPI /docs",
       snippetsHeading: "Konfigurasi Cepat & Klien",
       copySnippet: "Salin kode",
-      toolsHeading: "14 tool MCP, 10+ rute REST",
+      toolsHeading: "15 tool MCP, 11 rute REST",
       toolsHint: "Satu sumber kebenaran · EvidenceEnvelope[T] Kanonik",
       colMcpTool: "Tool MCP",
       colRestEndpoint: "Endpoint REST",

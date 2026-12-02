@@ -381,12 +381,12 @@ async def test_r6_engine_version_default_and_historical_evidence_readability() -
 
 
 async def test_r6_phase4b_boundaries_and_prepared_sql_migration_safety() -> None:
-    # MCP census is 14 tools (11 core + 3 Hidden Gems). Templates include candidate detail.
+    # MCP census is 15 tools (12 core + 3 Hidden Gems). Templates include candidate detail.
     tools = await mcp_server.list_tools()
     resources = await mcp_server.list_resources()
     templates = await mcp_server.list_resource_templates()
     prompts = await mcp_server.list_prompts()
-    assert len(tools) == 14
+    assert len(tools) == 15
     assert len(resources) == 3
     assert len(templates) == 3
     assert len(prompts) == 3

@@ -58,6 +58,7 @@ async def test_mcp_registers_tools_resources_and_prompts() -> None:
     assert tool_names == {
         "get_market_overview",
         "analyze_market_regime",
+        "get_altcoin_season_index",
         "scan_market_movers",
         "detect_market_anomalies",
         "compare_assets",
@@ -127,7 +128,7 @@ async def test_mcp_tool_schemas_have_parameter_descriptions_and_clear_validation
     from mcp.server.mcpserver.exceptions import ToolError
 
     tools = await mcp.list_tools()
-    assert len(tools) == 14
+    assert len(tools) == 15
     for tool in tools:
         schema = tool.input_schema or {}
         props = schema.get("properties") or {}
@@ -360,6 +361,7 @@ async def test_mcp_all_tools_expose_typed_output_schemas_and_annotations() -> No
         "get_capabilities": "CapabilitiesData",
         "get_market_overview": "MarketOverviewData",
         "analyze_market_regime": "MarketRegimeData",
+        "get_altcoin_season_index": "AltcoinSeasonData",
         "scan_market_movers": "ScanMoversData",
         "detect_market_anomalies": "DetectAnomaliesData",
         "compare_assets": "CompareAssetsData",

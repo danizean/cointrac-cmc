@@ -56,12 +56,23 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     routingNote: "Classifies RISK_ON_ALTSEASON, BTC_LED_EXPANSION, RISK_OFF_STRESS, or RANGE_CONSOLIDATION.",
   },
   {
+    name: "get_altcoin_season_index",
+    label: "Altcoin Season Index",
+    method: "GET",
+    restPath: "/v1/intelligence/altcoin-season",
+    summary:
+      "Share of the 50 largest eligible alts beating Bitcoin on the 90-day simple return.",
+    routingNote:
+      "Excludes stablecoins, wrapped assets, tokenized equities, and leveraged tokens. Index >= 75 is altcoin season and <= 25 is bitcoin season. Below 30 names the season label stays null.",
+  },
+  {
     name: "scan_market_movers",
     label: "Scan Market Movers",
     method: "POST",
     restPath: "/v1/intelligence/scan-movers",
-    summary: "Anti-chase momentum screener with market cap, liquidity, RS vs BTC, and max 24h gain caps.",
-    routingNote: "Use for rule-based screening. Use detect_market_anomalies for statistical outliers.",
+    summary: "Anti-chase momentum screener with liquidity, RS vs BTC, and 24h gain caps.",
+    routingNote:
+      "On Startup, rows also carry CMC trending, gainer, most-visited, and new-listing marks. Those marks stay null on Basic.",
   },
   {
     name: "compare_assets",
@@ -76,8 +87,10 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     label: "Analyze Asset",
     method: "GET",
     restPath: "/v1/intelligence/assets/{symbol}",
-    summary: "Single-asset fundamentals, supply inflation, tags, relative strength vs BTC, and performance.",
-    routingNote: "Returns PARTIAL with null risk/performance metrics on Basic/Startup keys (OHLCV and price-performance require a higher CMC plan via BYOK).",
+    summary:
+      "Fundamentals, supply, relative strength vs BTC, DEX contract checks, plus Startup airdrop and holder trend.",
+    routingNote:
+      "Risk and price-performance stay null only when the live OHLCV or price-performance request is denied. Airdrop and holder trend stay null on Basic.",
   },
   {
     name: "analyze_momentum",
@@ -109,7 +122,7 @@ export const TOOL_CATALOG: ToolCatalogEntry[] = [
     method: "GET",
     restPath: "/v1/intelligence/assets/{symbol}/historical",
     summary: "Daily aligned return statistics, sqrt(365) annualized volatility, max drawdown, beta, and correlation vs BTC.",
-    routingNote: "Returns TIER_RESTRICTED with data_mode UNAVAILABLE when /v2/cryptocurrency/ohlcv/historical is unavailable on Basic/Startup tiers.",
+    routingNote: "Returns TIER_RESTRICTED with data_mode UNAVAILABLE when the live /v5/cryptocurrency/ohlcv/historical request is denied. Basic and Startup may call that endpoint.",
   },
   {
     name: "analyze_derivatives",
@@ -262,7 +275,7 @@ export const MCP_ADDITIONAL_TOOLS: McpToolCatalogEntry[] = [
     label: "List Hidden Gem Candidates",
     category: "hidden-gems",
     summary:
-      "Read persisted Hidden Gem V1.2 candidates scoped to your account, filtered by track, horizon, or score.",
+      "Read persisted Hidden Gem candidates scoped to your account, filtered by track, horizon, or score.",
     creditNote: "0 CMC credits · scoped account read",
   },
   {

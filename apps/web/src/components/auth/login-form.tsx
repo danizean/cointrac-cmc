@@ -60,6 +60,8 @@ export function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [showPasswordUpdated, setShowPasswordUpdated] = useState(Boolean(passwordUpdated));
+  const [showSignedOut, setShowSignedOut] = useState(Boolean(signedOut));
+  const flashTimer = useRef<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(() => {
@@ -82,8 +84,33 @@ export function LoginForm({
     return () => {
       if (resendTimer.current !== null) window.clearTimeout(resendTimer.current);
       if (errorTimer.current !== null) window.clearTimeout(errorTimer.current);
+      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!signedOut && !passwordUpdated) return;
+    setShowSignedOut(Boolean(signedOut));
+    setShowPasswordUpdated(Boolean(passwordUpdated));
+    flashTimer.current = window.setTimeout(() => {
+      setShowSignedOut(false);
+      setShowPasswordUpdated(false);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("signed_out") || url.searchParams.has("password_updated")) {
+        url.searchParams.delete("signed_out");
+        url.searchParams.delete("password_updated");
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${url.pathname}${url.search}${url.hash}`,
+        );
+      }
+      flashTimer.current = null;
+    }, 4000);
+    return () => {
+      if (flashTimer.current !== null) window.clearTimeout(flashTimer.current);
+    };
+  }, [signedOut, passwordUpdated]);
 
   function clearResendStatus() {
     if (resendTimer.current !== null) {
@@ -132,6 +159,7 @@ export function LoginForm({
     }
     setError(null);
     setShowPasswordUpdated(false);
+    setShowSignedOut(false);
     setNeedsVerification(false);
     clearResendStatus();
 
@@ -333,7 +361,7 @@ export function LoginForm({
           </div>
         )}
 
-        {signedOut && !error && !showPasswordUpdated && (
+        {showSignedOut && !error && !showPasswordUpdated && (
           <div
             role="status"
             className="mb-5 flex items-center gap-2.5 rounded-[10px] border border-positive/30 bg-positive/10 px-3.5 py-3 text-xs text-foreground"

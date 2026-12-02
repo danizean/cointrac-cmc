@@ -67,6 +67,11 @@ export function writeDeskCache<T>(key: string, value: T): number {
   return cachedAt;
 }
 
+export function deskCacheFresh(key: string, maxAgeMs: number): boolean {
+  const entry = readDeskCache(key);
+  return entry !== null && Date.now() - entry.cachedAt < maxAgeMs;
+}
+
 export function useDeskCache<T>(key: string): DeskCacheEntry<T> | null {
   return useSyncExternalStore(
     (callback) => subscribeKey(key, callback),

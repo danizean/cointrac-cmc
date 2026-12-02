@@ -351,8 +351,8 @@ export function buildWorkspaceCommands(locale: Locale): CommandItem[] {
       title: locale === "id" ? "API Playground" : "API Playground",
       subtitle:
         locale === "id"
-          ? "Jalankan 10 tool intelligence secara interaktif"
-          : "Run all 10 intelligence tools interactively",
+          ? "Jalankan 11 tool intelligence secara interaktif"
+          : "Run all 11 intelligence tools interactively",
       href: "/playground",
       keywords: ["playground", "rest", "explorer", "test", "json"],
     },
@@ -408,6 +408,7 @@ export function filterWorkspaceCommands(commands: CommandItem[], rawQuery: strin
 export const MARKET_INTELLIGENCE_TOOL_NAMES = new Set<string>([
   "get_market_overview",
   "analyze_market_regime",
+  "get_altcoin_season_index",
   "scan_market_movers",
   "detect_market_anomalies",
   "compare_assets",

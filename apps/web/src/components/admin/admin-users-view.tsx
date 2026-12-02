@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
 import { Badge, Button, Card, ErrorNotice, PageHeader } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
+import { isNearQuota, quotaPressure } from "@/lib/admin-performance";
 import {
   resetAdminUserLimits,
   updateAdminUserLimits,
@@ -26,7 +27,17 @@ import {
 import { useAdminData } from "./admin-context";
 import { AdminAccessBarrier } from "./admin-guard";
 
-type SegmentFilter = "all" | "admins" | "paused" | "custom" | "active_today";
+type SegmentFilter = "all" | "admins" | "paused" | "custom" | "active_today" | "near_limit";
+type UserSort = "directory" | "pressure" | "spend";
+
+const SEGMENT_IDS: readonly SegmentFilter[] = [
+  "all",
+  "admins",
+  "paused",
+  "custom",
+  "active_today",
+  "near_limit",
+];
 
 interface UserDraft {
   ai_enabled: boolean;
@@ -75,7 +86,11 @@ export function AdminUsersView() {
   const { data, loading, refreshing, error, refresh } = useAdminData();
 
   const [query, setQuery] = useState(() => searchParams.get("search") ?? "");
-  const [segment, setSegment] = useState<SegmentFilter>("all");
+  const [segment, setSegment] = useState<SegmentFilter>(() => {
+    const raw = searchParams.get("segment");
+    return SEGMENT_IDS.includes(raw as SegmentFilter) ? (raw as SegmentFilter) : "all";
+  });
+  const [sortBy, setSortBy] = useState<UserSort>("directory");
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [draft, setDraft] = useState<UserDraft | null>(null);
   const [busyAction, setBusyAction] = useState<"save" | "reset" | "role" | null>(null);
@@ -108,17 +123,19 @@ export function AdminUsersView() {
       paused: list.filter((u) => !u.ai_enabled).length,
       custom: list.filter((u) => hasCustomPolicy(u)).length,
       active_today: list.filter((u) => u.used_today_requests > 0).length,
+      near_limit: list.filter((u) => isNearQuota(u)).length,
     };
   }, [data?.users]);
 
   const filteredUsers = useMemo(() => {
     const list = data?.users ?? [];
     const q = query.trim().toLowerCase();
-    return list.filter((u) => {
+    const filtered = list.filter((u) => {
       if (segment === "admins" && u.platform_role !== "super_admin") return false;
       if (segment === "paused" && u.ai_enabled) return false;
       if (segment === "custom" && !hasCustomPolicy(u)) return false;
       if (segment === "active_today" && u.used_today_requests === 0) return false;
+      if (segment === "near_limit" && !isNearQuota(u)) return false;
       if (!q) return true;
       return (
         (u.email ?? "").toLowerCase().includes(q) ||
@@ -126,7 +143,14 @@ export function AdminUsersView() {
         u.user_id.toLowerCase().includes(q)
       );
     });
-  }, [data?.users, query, segment]);
+    if (sortBy === "pressure") {
+      return [...filtered].sort((a, b) => quotaPressure(b).peak - quotaPressure(a).peak);
+    }
+    if (sortBy === "spend") {
+      return [...filtered].sort((a, b) => b.estimated_cost_30d_usd - a.estimated_cost_30d_usd);
+    }
+    return filtered;
+  }, [data?.users, query, segment, sortBy]);
 
   const title = isId ? "Pengguna & Kuota AI" : "Users & Quotas";
   const description = isId
@@ -253,6 +277,7 @@ export function AdminUsersView() {
                 { id: "active_today", labelEn: "Active Today", labelId: "Aktif Hari Ini" },
                 { id: "custom", labelEn: "Custom Limits", labelId: "Limit Kustom" },
                 { id: "paused", labelEn: "AI Paused", labelId: "AI Dijeda" },
+                { id: "near_limit", labelEn: "Near Limit", labelId: "Dekati Limit" },
               ] as const
             ).map((item) => {
               const active = segment === item.id;
@@ -276,6 +301,18 @@ export function AdminUsersView() {
             })}
           </div>
 
+          <label className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+            <span>{isId ? "Urutkan" : "Sort"}</span>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as UserSort)}
+              className="min-h-10 rounded-[10px] border border-border bg-input-bg px-2 font-mono text-xs text-foreground"
+            >
+              <option value="directory">{isId ? "Direktori" : "Directory"}</option>
+              <option value="pressure">{isId ? "Tekanan kuota" : "Quota pressure"}</option>
+              <option value="spend">{isId ? "Biaya 30 hari" : "30d spend"}</option>
+            </select>
+          </label>
           <div className="relative w-full lg:max-w-xs">
             <Search
               className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-subtle-foreground"
@@ -368,7 +405,7 @@ export function AdminUsersView() {
                           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted">
                             <div
                               className={`h-full rounded-full ${
-                                reqPct >= 90 ? "bg-warning" : "bg-primary"
+                                reqPct >= 80 ? "bg-warning" : "bg-primary"
                               }`}
                               style={{ width: `${reqPct}%` }}
                             />

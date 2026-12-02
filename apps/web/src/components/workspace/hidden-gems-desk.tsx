@@ -206,6 +206,7 @@ export function HiddenGemsDesk() {
   const [runScope, setRunScope] = useState<string>("latest_completed");
   const [groupByAsset, setGroupByAsset] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [rowLimit, setRowLimit] = useState(40);
   const [sortBy, setSortBy] = useState<SortMetric>("score");
   const [filterTrack, setFilterTrack] = useState<DiscoveryTrack | "">("");
   const [filterHorizon, setFilterHorizon] = useState<TradingHorizon | "">("");
@@ -366,33 +367,11 @@ export function HiddenGemsDesk() {
     try {
       const minScoreVal = optionalFloat(filters.filterMinScore);
 
-      // Fire auxiliary slices immediately and independently so they populate as they settle
-      const configsPromise = fetchHiddenGemConfigs().then((res) => {
-        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setConfigs(res.data);
-        return res;
-      });
-      const watchlistPromise = fetchHiddenGemWatchlist().then((res) => {
-        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setWatchlist(res.data);
-        return res;
-      });
-      const alertsPromise = fetchHiddenGemAlerts(40).then((res) => {
-        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) setAlerts(res.data);
-        return res;
-      });
-      const qualityPromise = fetchHiddenGemQualityStats().then((res) => {
-        if (mountedRef.current && loadSeqRef.current === reqSeq && res.ok) {
-          setQualityStats(res.data);
-        }
-        return res;
-      });
-
-      // Resolve scans first so candidate loading starts immediately without waiting on alerts/quality/configs
       const scansRes = await fetchHiddenGemScans(20);
       if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
 
       if (!scansRes.ok) {
         setNotice({ status: scansRes.status, message: scansRes.message });
-        await Promise.all([configsPromise, watchlistPromise, alertsPromise, qualityPromise]);
         return;
       }
 
@@ -421,12 +400,16 @@ export function HiddenGemsDesk() {
       setInitialLoading(false);
 
       const [configsRes, watchlistRes, alertsRes, qualityRes] = await Promise.all([
-        configsPromise,
-        watchlistPromise,
-        alertsPromise,
-        qualityPromise,
+        fetchHiddenGemConfigs(),
+        fetchHiddenGemWatchlist(),
+        fetchHiddenGemAlerts(40),
+        fetchHiddenGemQualityStats(),
       ]);
       if (!mountedRef.current || loadSeqRef.current !== reqSeq) return;
+      if (configsRes.ok) setConfigs(configsRes.data);
+      if (watchlistRes.ok) setWatchlist(watchlistRes.data);
+      if (alertsRes.ok) setAlerts(alertsRes.data);
+      if (qualityRes.ok) setQualityStats(qualityRes.data);
 
       const firstError = [
         configsRes,
@@ -722,6 +705,7 @@ export function HiddenGemsDesk() {
       return vb - va;
     });
   }, [candidates, groupByAsset, searchQuery, sortBy]);
+  const visibleRows = displayedRows.slice(0, rowLimit);
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
@@ -1481,7 +1465,7 @@ export function HiddenGemsDesk() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border">
-                      {displayedRows.map(({ primary: cand, variants }) => {
+                      {visibleRows.map(({ primary: cand, variants }) => {
                         const isWatched = watchlistByAsset.has(cand.asset_id);
                         const cmcId = parseProviderCmcId(cand.canonical_provider_id);
                         return (
@@ -1625,7 +1609,7 @@ export function HiddenGemsDesk() {
 
               {/* Mobile / Small-Tablet Cards */}
               <div className="space-y-3 md:hidden">
-                {displayedRows.map(({ primary: cand, variants }) => {
+                {visibleRows.map(({ primary: cand, variants }) => {
                   const isWatched = watchlistByAsset.has(cand.asset_id);
                   const cmcId = parseProviderCmcId(cand.canonical_provider_id);
                   return (
@@ -1727,6 +1711,19 @@ export function HiddenGemsDesk() {
                   );
                 })}
               </div>
+              {displayedRows.length > visibleRows.length ? (
+                <div className="flex justify-center">
+                  <Button
+                    size="md"
+                    variant="secondary"
+                    onClick={() => setRowLimit(displayedRows.length)}
+                  >
+                    {locale === "id"
+                      ? `Tampilkan semua ${displayedRows.length}`
+                      : `Show all ${displayedRows.length}`}
+                  </Button>
+                </div>
+              ) : null}
             </>
           )}
         </div>

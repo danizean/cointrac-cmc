@@ -380,6 +380,13 @@ export function AdminShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href="/app"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border/90 bg-card/60 px-3 text-xs font-semibold text-foreground transition-colors hover:border-border-strong hover:bg-muted/70"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{locale === "id" ? "Ruang kerja" : "Workspace"}</span>
+            </Link>
             <div className="hidden md:flex">
               <EngineStatusPill compact />
             </div>

@@ -2,7 +2,8 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import type { EmailOtpType, SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
 import { sanitizeRedirectPath } from "@/lib/auth-redirect";
-import { getSupabasePublicConfig } from "@/lib/supabase/config";
+import { isSameOriginWrite } from "@/lib/request-origin";
+import { getSupabasePublicConfig, supabaseCookieOptions } from "@/lib/supabase/config";
 
 const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
   "signup",
@@ -69,6 +70,7 @@ function clientOnResponse(request: NextRequest, response: NextResponse): Supabas
   const cfg = getSupabasePublicConfig();
   if (!cfg) return null;
   return createServerClient(cfg.url, cfg.publishableKey, {
+    cookieOptions: supabaseCookieOptions(),
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -130,6 +132,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
+  if (!isSameOriginWrite(request)) {
+    return loginError(origin, "callback_exchange_failed");
+  }
   let payload: { access_token?: unknown; refresh_token?: unknown; type?: unknown };
   try {
     payload = await request.json();

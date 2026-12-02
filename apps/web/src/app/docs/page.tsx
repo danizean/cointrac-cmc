@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "API & MCP Documentation — REST Reference, Hidden Gems & Auth",
   alternates: { canonical: "/docs" },
   description:
-    "Developer documentation for CoinTrac REST API endpoints, Hidden Gem Discovery Engine routes, 14 MCP tools, x-cointrac-key authentication, OAuth 2.1 + PKCE, and EvidenceEnvelope[T].",
+    "Developer documentation for CoinTrac REST API endpoints, Hidden Gem Discovery Engine routes, 15 MCP tools, x-cointrac-key authentication, OAuth 2.1 + PKCE, and EvidenceEnvelope[T].",
   keywords: [
     "CoinTrac API documentation",
     "crypto intelligence REST API",
@@ -84,13 +84,13 @@ export default function DocsPage() {
             "@type": "ListItem",
             position: TOOL_CATALOG.length + 2,
             name: "POST /v1/hidden-gems/scans",
-            description: "Enqueue deterministic Hidden Gem Discovery V1.2 scan with Idempotency-Key support.",
+            description: "Enqueue a deterministic Hidden Gem scan with Idempotency-Key support.",
           },
           {
             "@type": "ListItem",
             position: TOOL_CATALOG.length + 3,
             name: "GET /v1/hidden-gems/candidates",
-            description: "Filter scored Hidden Gem V1.2 candidates across Momentum, Tradeability, and Risk pillars.",
+            description: "Filter scored Hidden Gem candidates across Momentum, Tradeability, and Risk pillars.",
           },
           {
             "@type": "ListItem",

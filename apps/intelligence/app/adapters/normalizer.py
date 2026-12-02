@@ -1645,7 +1645,70 @@ def parse_rwa_universe(
     )
 
 
+def _v5_candle_rows(payload: Mapping[str, object]) -> list[list[object]] | None:
+    """v5 OHLCV `data` is a list of 10-value candles, not keyed quote objects."""
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return None
+    if data and not all(isinstance(row, list) for row in data):
+        return None
+    return [row for row in data if isinstance(row, list)]
+
+
+def _v5_stamp(value: object) -> datetime | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 10_000_000_000:
+        value = float(value) / 1000.0
+    return _parse_time(value)
+
+
+def _array_ohlcv_bar(row: list[object]) -> dict[str, object] | None:
+    """v5 is 10 values; k-line candles are 7; k-line points are 3."""
+    if len(row) >= 10:
+        close = as_float(row[3])
+        stamp = _v5_stamp(row[9]) or _v5_stamp(row[6])
+        open_price, high, low = as_float(row[0]), as_float(row[1]), as_float(row[2])
+        volume = as_float(row[4])
+    elif len(row) >= 7:
+        close = as_float(row[3])
+        stamp = _v5_stamp(row[5])
+        open_price, high, low = as_float(row[0]), as_float(row[1]), as_float(row[2])
+        volume = as_float(row[4])
+    elif len(row) >= 3:
+        close = as_float(row[0])
+        stamp = _v5_stamp(row[2])
+        open_price = high = low = close
+        volume = as_float(row[1])
+    else:
+        return None
+    if close is None or close <= 0.0 or stamp is None:
+        return None
+    return {
+        "timestamp": stamp,
+        "open": open_price,
+        "high": high,
+        "low": low,
+        "close": close,
+        "volume": volume,
+    }
+
+
+def _v5_ohlcv_bars(payload: Mapping[str, object]) -> list[dict[str, object]] | None:
+    rows = _v5_candle_rows(payload)
+    if rows is None:
+        return None
+    bars = [bar for row in rows if (bar := _array_ohlcv_bar(row)) is not None]
+    bars.sort(key=lambda bar: bar["timestamp"])  # type: ignore[arg-type,return-value]
+    return bars
+
+
 def ohlcv_points(payload: Mapping[str, object], currency: str) -> list[tuple[datetime, float]]:
+    candles = _v5_ohlcv_bars(payload)
+    if candles is not None:
+        return [
+            (bar["timestamp"], float(bar["close"]))
+            for bar in candles
+            if isinstance(bar["timestamp"], datetime) and isinstance(bar["close"], float)
+        ]
     points: list[tuple[datetime, float]] = []
     for asset in keyed_assets(payload):
         quotes = asset.get("quotes")
@@ -1702,8 +1765,15 @@ def parse_v3_quotes_historical(
 def parse_ohlcv_bars(
     payload: Mapping[str, object],
     currency: str = "USD",
+    *,
+    cmc_id: int | None = None,
 ) -> dict[int, list[dict[str, object]]]:
-    """Parse CMC /v2/cryptocurrency/ohlcv/historical bars keyed by numeric cmc_id."""
+    """Parse v5 candle arrays or legacy v2 quotes keyed by numeric cmc_id."""
+    candles = _v5_ohlcv_bars(payload)
+    if candles is not None:
+        if cmc_id is None or isinstance(cmc_id, bool):
+            return {}
+        return {cmc_id: candles} if candles else {}
     parsed: dict[int, list[dict[str, object]]] = {}
     target = currency.strip().upper() or "USD"
     for asset in keyed_assets(payload):

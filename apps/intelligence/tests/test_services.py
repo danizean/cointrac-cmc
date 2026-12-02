@@ -207,7 +207,7 @@ def common_handlers() -> dict[str, object]:
             "data": {"5426": {"id": 5426, "tags": ["layer-1"]}},
             "status": STATUS,
         },
-        "/v2/cryptocurrency/ohlcv/historical": history,
+        "/v5/cryptocurrency/ohlcv/historical": history,
         "/v2/cryptocurrency/price-performance-stats/latest": {
             "data": {
                 "5426": {

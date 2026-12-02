@@ -830,5 +830,5 @@ def test_b3_invalid_uuid_rejected_as_404_and_openapi_description_is_canonical() 
     valid = _require_valid_uuid("00000000-0000-0000-0000-000000000001", "Scan run")
     assert valid == "00000000-0000-0000-0000-000000000001"
 
-    assert "14 Tools, 6 Resources" in OPENAPI_DESCRIPTION
+    assert "15 Tools, 6 Resources" in OPENAPI_DESCRIPTION
     assert "0 server-side LLM calls" not in OPENAPI_DESCRIPTION

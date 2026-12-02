@@ -2,7 +2,7 @@ import asyncio
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app.api.deps import AuthContext, require_api_key
 
@@ -35,15 +35,19 @@ def invalidate_evidence_cache() -> None:
         "(lean projection without raw_excerpt)."
     ),
 )
-async def list_evidence(auth: AuthContext = Depends(require_api_key)) -> dict[str, object]:
+async def list_evidence(
+    auth: AuthContext = Depends(require_api_key),
+    limit: int = Query(default=50, ge=1, le=50),
+) -> dict[str, object]:
     if not auth.scoped or not auth.user_id:
         return {"records": []}
     now = time.monotonic()
-    cached = _list_cache.get(auth.user_id)
+    cache_key = f"{auth.user_id}:{limit}"
+    cached = _list_cache.get(cache_key)
     if cached is not None and cached[0] > now:
         return {"records": cached[1]}
-    rows = await _rows(owner_id=auth.user_id, limit=50, include_excerpt=False)
-    _list_cache[auth.user_id] = (now + _LIST_TTL_SECONDS, rows)
+    rows = await _rows(owner_id=auth.user_id, limit=limit, include_excerpt=False)
+    _list_cache[cache_key] = (now + _LIST_TTL_SECONDS, rows)
     return {"records": rows}
 
 

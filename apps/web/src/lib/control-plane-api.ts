@@ -297,6 +297,7 @@ export interface AdminDailySeriesPoint {
   estimated_cost_usd: number;
   mcp_requests?: number;
   rest_requests?: number;
+  playground_requests?: number;
   api_credits?: number;
 }
 
@@ -310,9 +311,13 @@ export interface AdminPlatformSummary {
   oauth_mcp_requests_30d: number;
   api_key_mcp_requests_30d: number;
   cmc_credits_30d: number;
+  credits_today?: number;
   cache_hit_rate_pct: number | null;
   error_count_30d: number;
+  error_rate_pct?: number | null;
   avg_latency_ms: number | null;
+  p95_latency_ms?: number | null;
+  slow_requests_30d?: number;
   active_users_30d: number;
 }
 
@@ -351,7 +356,10 @@ export interface AdminAIOverviewPayload {
     rate_limited_today: number;
     active_users_30d: number;
     error_count_30d?: number;
+    error_rate_pct?: number | null;
     avg_latency_ms?: number | null;
+    p95_latency_ms?: number | null;
+    slow_requests_30d?: number;
     total_registered_users?: number;
     super_admin_count?: number;
     ai_paused_users?: number;
@@ -418,8 +426,23 @@ async function requestJson<T>(
   }
 }
 
-export function fetchApiKeys(): Promise<ControlPlaneResult<ListKeysPayload>> {
-  return requestJson<ListKeysPayload>(`${PROXY_BASE}/v1/keys`, { method: "GET" });
+const inflightGets = new Map<string, Promise<unknown>>();
+
+function shareGet<T>(key: string, signal: AbortSignal | undefined, run: () => Promise<T>): Promise<T> {
+  if (signal) return run();
+  const existing = inflightGets.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const pending = run().finally(() => {
+    if (inflightGets.get(key) === pending) inflightGets.delete(key);
+  });
+  inflightGets.set(key, pending);
+  return pending;
+}
+
+export function fetchApiKeys(signal?: AbortSignal): Promise<ControlPlaneResult<ListKeysPayload>> {
+  return shareGet("keys", signal, () =>
+    requestJson<ListKeysPayload>(`${PROXY_BASE}/v1/keys`, { method: "GET", signal }),
+  );
 }
 
 export function createApiKey(label: string): Promise<ControlPlaneResult<CreateKeyPayload>> {
@@ -435,8 +458,10 @@ export function revokeApiKey(keyId: string): Promise<ControlPlaneResult<{ key: A
   });
 }
 
-export function fetchUsage(): Promise<ControlPlaneResult<UsagePayload>> {
-  return requestJson<UsagePayload>(`${PROXY_BASE}/v1/telemetry/usage`, { method: "GET" });
+export function fetchUsage(signal?: AbortSignal): Promise<ControlPlaneResult<UsagePayload>> {
+  return shareGet("usage", signal, () =>
+    requestJson<UsagePayload>(`${PROXY_BASE}/v1/telemetry/usage`, { method: "GET", signal }),
+  );
 }
 
 export function fetchCapabilities(): Promise<ControlPlaneResult<CapabilitiesPayload>> {
@@ -447,12 +472,16 @@ export function fetchSystemHealth(): Promise<ControlPlaneResult<SystemHealthPayl
   return requestJson<SystemHealthPayload>(`${PROXY_BASE}/health`, { method: "GET" });
 }
 
-export function fetchMcpStatus(): Promise<ControlPlaneResult<McpStatusPayload>> {
-  return requestJson<McpStatusPayload>(`${PROXY_BASE}/v1/mcp/status`, { method: "GET" });
+export function fetchMcpStatus(signal?: AbortSignal): Promise<ControlPlaneResult<McpStatusPayload>> {
+  return shareGet("mcp-status", signal, () =>
+    requestJson<McpStatusPayload>(`${PROXY_BASE}/v1/mcp/status`, { method: "GET", signal }),
+  );
 }
 
 export function fetchMyProfile(): Promise<ControlPlaneResult<AuthProfilePayload>> {
-  return requestJson<AuthProfilePayload>(`${PROXY_BASE}/v1/auth/me`, { method: "GET" });
+  return shareGet("profile", undefined, () =>
+    requestJson<AuthProfilePayload>(`${PROXY_BASE}/v1/auth/me`, { method: "GET" }),
+  );
 }
 
 export function updateMyDisplayName(
@@ -465,7 +494,9 @@ export function updateMyDisplayName(
 }
 
 export function fetchAiStatus(): Promise<ControlPlaneResult<AIStatusPayload>> {
-  return requestJson<AIStatusPayload>(`${PROXY_BASE}/v1/ai/status`, { method: "GET" });
+  return shareGet("ai-status", undefined, () =>
+    requestJson<AIStatusPayload>(`${PROXY_BASE}/v1/ai/status`, { method: "GET" }),
+  );
 }
 
 export function sendAiChat(payload: {

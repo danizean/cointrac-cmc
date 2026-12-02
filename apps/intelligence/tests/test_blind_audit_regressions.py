@@ -291,7 +291,7 @@ async def test_scenario_09_capabilities_matches_14_mcp_tools() -> None:
     registered_tools = await mcp.list_tools()
     mcp_names = {t.name for t in registered_tools}
     assert listed_names == mcp_names
-    assert len(listed_names) == 14
+    assert len(listed_names) == 15
 
 
 @pytest.mark.asyncio

@@ -11,9 +11,7 @@ const PUBLIC_PATHS = [
   "/connect",
   "/playground",
   "/evidence",
-  "/login",
   "/signup",
-  "/reset-password",
   "/privacy",
   "/terms",
 ] as const;

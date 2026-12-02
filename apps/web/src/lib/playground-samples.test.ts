@@ -17,7 +17,7 @@ describe("playground-samples", () => {
     }
   });
 
-  it("builds valid EvidenceEnvelope samples for all 10 tools in en and id locales", () => {
+  it("builds valid EvidenceEnvelope samples for every catalog tool in en and id locales", () => {
     for (const entry of TOOL_CATALOG) {
       for (const locale of ["en", "id"] as const) {
         const env = getSampleEnvelopeForTool(entry.name, locale);

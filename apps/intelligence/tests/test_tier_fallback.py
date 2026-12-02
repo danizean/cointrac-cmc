@@ -171,16 +171,16 @@ def _seeded_store() -> MemorySnapshotStore:
         6535: [5.0, 5.2, 5.1, 5.4, 5.6, 5.9, 6.2],
     }
     for cid, closes in series_by_id.items():
-        params = {"id": cid, "count": 30, "interval": "daily", "convert": "USD"}
-        key = cache_key("/v2/cryptocurrency/ohlcv/historical", params)
+        params = {"id": cid, "count": 30, "interval": "1d", "convert_id": "2781"}
+        key = cache_key("/v5/cryptocurrency/ohlcv/historical", params)
         snapshots[key] = StoredSnapshot(
             cache_key=key,
-            endpoint="/v2/cryptocurrency/ohlcv/historical",
+            endpoint="/v5/cryptocurrency/ohlcv/historical",
             params_json=params,
             payload=_ohlcv_payload(closes),
             source_timestamp=retrieved,
             retrieved_at=retrieved,
-            ttl_seconds=ttl_for_endpoint("/v2/cryptocurrency/ohlcv/historical"),
+            ttl_seconds=ttl_for_endpoint("/v5/cryptocurrency/ohlcv/historical"),
             credit_cost=1,
             is_verified_fallback=True,
         )
@@ -229,7 +229,7 @@ def _mock_basic_routes(router: respx.MockRouter) -> dict[str, respx.Route]:
         "info": router.get(f"{BASE}/v2/cryptocurrency/info").mock(
             return_value=httpx.Response(200, json=_info_payload())
         ),
-        "ohlcv": router.get(f"{BASE}/v2/cryptocurrency/ohlcv/historical").mock(
+        "ohlcv": router.get(f"{BASE}/v5/cryptocurrency/ohlcv/historical").mock(
             return_value=httpx.Response(403, json={"status": {"error_code": 1006}})
         ),
         "perf": router.get(f"{BASE}/v2/cryptocurrency/price-performance-stats/latest").mock(
@@ -308,9 +308,10 @@ async def test_all_10_workflows_survive_simulated_basic_tier_revert(
                     deps=deps,
                 )
 
-        # Startup-only routes must NEVER be hit over HTTP when FORCE_SIMULATE_BASIC_TIER=true
-        assert routes["ohlcv"].call_count == 0
-        assert routes["perf"].call_count == 0
+        # Basic may call OHLCV and price-performance, so simulate does not skip them.
+        # Confirmed Startup-only routes must NEVER be hit over HTTP.
+        assert routes["ohlcv"].call_count >= 1
+        assert routes["perf"].call_count >= 1
         assert routes["derivs"].call_count == 0
 
         # Basic-tier workflows stay LIVE / CACHED with OK status

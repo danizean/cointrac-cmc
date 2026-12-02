@@ -24,6 +24,7 @@ from app.schemas.hidden_gems import (
     TradingHorizonType,
 )
 from app.schemas.tools import (
+    AltcoinSeasonData,
     AnalyzeAssetData,
     AnalyzeAssetInput,
     AnalyzeMomentumData,
@@ -52,6 +53,7 @@ from app.services.hidden_gems import get_hidden_gem_service
 from app.services.intelligence import ServiceDeps
 
 logger = logging.getLogger("cointrac")
+_PENDING_LOGS: set[asyncio.Task[None]] = set()
 
 _LOCAL_TOOL_ANNOTATIONS = ToolAnnotations(
     read_only_hint=True,
@@ -75,7 +77,8 @@ mcp = CoinTracMCPServer(
     "CoinTrac Market Intelligence",
     instructions=(
         "Pilih tool dari tugas pengguna. get_market_overview untuk snapshot makro; "
-        "analyze_market_regime untuk label regime; scan_market_movers untuk filter; "
+        "analyze_market_regime untuk label regime; get_altcoin_season_index untuk "
+        "indeks 90 hari altcoin versus Bitcoin; scan_market_movers untuk filter; "
         "detect_market_anomalies untuk outlier; compare_assets untuk 2-8 aset; "
         "analyze_asset untuk satu aset; analyze_momentum untuk beberapa ticker; "
         "analyze_sector_rotation untuk sektor; get_historical_performance untuk risiko "
@@ -145,6 +148,26 @@ def _require_scoped_mcp_user(tool_name: str) -> str:
     return user_id
 
 
+async def _emit_request_log(entry: RequestLog) -> None:
+    try:
+        await _evidence_writer().log_request(entry)
+    except Exception:
+        logger.info("mcp request log skipped tool=%s", entry.tool_name)
+
+
+async def _finish_request_log(entry: RequestLog) -> None:
+    """Record the call without holding the MCP or REST payload on a database insert.
+
+    One event-loop turn lets the in-memory writer finish before tests read it.
+    A Supabase insert yields at the thread handoff, so the response is not blocked
+    on the network round trip.
+    """
+    task = asyncio.create_task(_emit_request_log(entry))
+    _PENDING_LOGS.add(task)
+    task.add_done_callback(_PENDING_LOGS.discard)
+    await asyncio.sleep(0)
+
+
 async def _tracked(name: str, awaitable: Awaitable[EvidenceEnvelope]) -> dict[str, object]:
     record = current_mcp_auth.get()
     if record is not None:
@@ -188,22 +211,19 @@ async def _tracked(name: str, awaitable: Awaitable[EvidenceEnvelope]) -> dict[st
         ) from None
     finally:
         latency_ms = int((time.perf_counter() - started) * 1000)
-        try:
-            await _evidence_writer().log_request(
-                RequestLog(
-                    api_key_id=record.persisted_key_id if record is not None else None,
-                    user_id=record.user_id if record is not None else None,
-                    surface="mcp",
-                    tool_name=name,
-                    status_code=status_code,
-                    latency_ms=latency_ms,
-                    cache_hit=cache_hit,
-                    credit_cost=credit_cost,
-                    evidence_id=evidence_id,
-                )
+        await _finish_request_log(
+            RequestLog(
+                api_key_id=record.persisted_key_id if record is not None else None,
+                user_id=record.user_id if record is not None else None,
+                surface="mcp",
+                tool_name=name,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                cache_hit=cache_hit,
+                credit_cost=credit_cost,
+                evidence_id=evidence_id,
             )
-        except Exception:
-            logger.info("mcp request log skipped tool=%s", name)
+        )
 
 
 @mcp.tool(
@@ -273,6 +293,38 @@ async def analyze_market_regime(
     return await _tracked(  # type: ignore[return-value]
         "analyze_market_regime",
         workflows.analyze_market_regime(
+            deps=_deps,
+            quote_currency=validated_quote,
+        ),
+    )
+
+
+@mcp.tool(
+    description=(
+        "Pakai tool ini untuk indeks musim altcoin 90 hari. "
+        "Jangan pakai untuk label regime makro. Butuh input quote_currency opsional."
+    ),
+    annotations=_MARKET_TOOL_ANNOTATIONS,
+    structured_output=True,
+)
+async def get_altcoin_season_index(
+    quote_currency: Annotated[
+        str,
+        Field(
+            description=(
+                "Quote currency code for market cap and percent changes (e.g. 'USD'). "
+                "Default: 'USD'."
+            ),
+            min_length=2,
+            max_length=10,
+        ),
+    ] = "USD",
+) -> EvidenceEnvelope[AltcoinSeasonData]:
+    """90-day altcoin season index versus Bitcoin."""
+    validated_quote = _validated_quote("get_altcoin_season_index", quote_currency)
+    return await _tracked(  # type: ignore[return-value]
+        "get_altcoin_season_index",
+        workflows.get_altcoin_season_index(
             deps=_deps,
             quote_currency=validated_quote,
         ),
@@ -976,22 +1028,19 @@ async def evidence_resource(evidence_id: str) -> str:
         retry_after = await check_mcp_tool_limit(record)
         if retry_after is not None:
             status_code = 429
-            try:
-                await _evidence_writer().log_request(
-                    RequestLog(
-                        api_key_id=record.persisted_key_id,
-                        user_id=record.user_id,
-                        surface="mcp",
-                        tool_name="resource:evidence",
-                        status_code=status_code,
-                        latency_ms=int((time.perf_counter() - started) * 1000),
-                        cache_hit=False,
-                        credit_cost=0,
-                        evidence_id=evidence_id,
-                    )
+            await _finish_request_log(
+                RequestLog(
+                    api_key_id=record.persisted_key_id,
+                    user_id=record.user_id,
+                    surface="mcp",
+                    tool_name="resource:evidence",
+                    status_code=status_code,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    cache_hit=False,
+                    credit_cost=0,
+                    evidence_id=evidence_id,
                 )
-            except Exception:
-                logger.info("mcp evidence resource log skipped")
+            )
             return json.dumps(
                 {
                     "evidence_id": evidence_id,
@@ -1004,22 +1053,19 @@ async def evidence_resource(evidence_id: str) -> str:
     payload = await _read_evidence(evidence_id)
     if payload.get("status") == "INSUFFICIENT_DATA":
         status_code = 404
-    try:
-        await _evidence_writer().log_request(
-            RequestLog(
-                api_key_id=record.persisted_key_id if record is not None else None,
-                user_id=record.user_id if record is not None else None,
-                surface="mcp",
-                tool_name="resource:evidence",
-                status_code=status_code,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                cache_hit=False,
-                credit_cost=0,
-                evidence_id=evidence_id if status_code == 200 else None,
-            )
+    await _finish_request_log(
+        RequestLog(
+            api_key_id=record.persisted_key_id if record is not None else None,
+            user_id=record.user_id if record is not None else None,
+            surface="mcp",
+            tool_name="resource:evidence",
+            status_code=status_code,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            cache_hit=False,
+            credit_cost=0,
+            evidence_id=evidence_id if status_code == 200 else None,
         )
-    except Exception:
-        logger.info("mcp evidence resource log skipped")
+    )
     return json.dumps(payload)
 
 
@@ -1031,22 +1077,19 @@ async def hidden_gem_candidate_resource(candidate_id: str) -> str:
     if record is not None:
         retry_after = await check_mcp_tool_limit(record)
         if retry_after is not None:
-            try:
-                await _evidence_writer().log_request(
-                    RequestLog(
-                        api_key_id=record.persisted_key_id,
-                        user_id=record.user_id,
-                        surface="mcp",
-                        tool_name="resource:hidden_gem_candidate",
-                        status_code=429,
-                        latency_ms=int((time.perf_counter() - started) * 1000),
-                        cache_hit=False,
-                        credit_cost=0,
-                        evidence_id=None,
-                    )
+            await _finish_request_log(
+                RequestLog(
+                    api_key_id=record.persisted_key_id,
+                    user_id=record.user_id,
+                    surface="mcp",
+                    tool_name="resource:hidden_gem_candidate",
+                    status_code=429,
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    cache_hit=False,
+                    credit_cost=0,
+                    evidence_id=None,
                 )
-            except Exception:
-                logger.info("mcp hidden gem resource log skipped")
+            )
             return json.dumps(
                 {
                     "candidate_id": candidate_id,
@@ -1081,22 +1124,19 @@ async def hidden_gem_candidate_resource(candidate_id: str) -> str:
     )
     payload = envelope.model_dump(mode="json")
     status_code = 200 if envelope.data.found else 404
-    try:
-        await _evidence_writer().log_request(
-            RequestLog(
-                api_key_id=record.persisted_key_id if record is not None else None,
-                user_id=record.user_id if record is not None else None,
-                surface="mcp",
-                tool_name="resource:hidden_gem_candidate",
-                status_code=status_code,
-                latency_ms=int((time.perf_counter() - started) * 1000),
-                cache_hit=True,
-                credit_cost=0,
-                evidence_id=envelope.evidence.evidence_id,
-            )
+    await _finish_request_log(
+        RequestLog(
+            api_key_id=record.persisted_key_id if record is not None else None,
+            user_id=record.user_id if record is not None else None,
+            surface="mcp",
+            tool_name="resource:hidden_gem_candidate",
+            status_code=status_code,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            cache_hit=True,
+            credit_cost=0,
+            evidence_id=envelope.evidence.evidence_id,
         )
-    except Exception:
-        logger.info("mcp hidden gem resource log skipped")
+    )
     return json.dumps(payload)
 
 

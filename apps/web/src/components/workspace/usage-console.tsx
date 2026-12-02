@@ -37,7 +37,8 @@ import {
   type CapabilitiesPayload,
   type UsagePayload,
 } from "@/lib/control-plane-api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { CONTROL_PLANE_FRESH_MS } from "@/lib/control-plane-prefetch";
+import { deskCacheFresh, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 
 type DateWindow = "7d" | "30d" | "all";
 
@@ -174,7 +175,11 @@ export function UsageConsole() {
     mountedRef.current = true;
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void Promise.resolve().then(() => void loadUsage(false));
+      if (deskCacheFresh(USAGE_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
+        setInitialFetchDone(true);
+      } else {
+        void Promise.resolve().then(() => void loadUsage(false));
+      }
     }
     return () => {
       mountedRef.current = false;

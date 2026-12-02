@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -20,6 +21,23 @@ from app.services.ai_analyst import (
 )
 
 router = APIRouter(prefix="/v1/admin/ai", tags=["Super Admin AI"])
+
+SLOW_REQUEST_MS = 2000
+
+
+def _nearest_rank_percentile(samples: list[int], percentile: float) -> int | None:
+    """Nearest-rank percentile. Rank is ceil(p/100 * n), clamped to the sample."""
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    rank = max(1, math.ceil((percentile / 100.0) * len(ordered)))
+    return ordered[min(len(ordered), rank) - 1]
+
+
+def _rate_pct(part: int, whole: int) -> float | None:
+    if whole <= 0:
+        return None
+    return round(100.0 * part / whole, 2)
 
 
 @router.get(
@@ -127,8 +145,15 @@ async def get_admin_ai_overview(
             "estimated_cost_usd": 0.0,
             "mcp_requests": 0,
             "rest_requests": 0,
+            "playground_requests": 0,
             "api_credits": 0,
         }
+
+    ai_latencies: list[int] = []
+    ai_slow_30d = 0
+    api_latencies: list[int] = []
+    api_slow_30d = 0
+    credits_today = 0
 
     email_by_uid = {str(p["id"]): p.get("email") for p in profiles if p.get("id")}
 
@@ -141,6 +166,10 @@ async def get_admin_ai_overview(
         tot_tok = int(row.get("total_tokens") or 0)
         est_cost = float(row.get("estimated_cost_usd") or 0.0)
         lat_ms = int(row.get("latency_ms") or 0)
+        if lat_ms > 0:
+            ai_latencies.append(lat_ms)
+            if lat_ms >= SLOW_REQUEST_MS:
+                ai_slow_30d += 1
 
         if status == "RATE_LIMITED":
             if is_today:
@@ -196,6 +225,7 @@ async def get_admin_ai_overview(
         cmc_credits_30d += credits
         if is_today:
             api_req_24h += 1
+            credits_today += credits
         if is_cached:
             api_cache_hits_30d += 1
         if status_code >= 400:
@@ -203,6 +233,9 @@ async def get_admin_ai_overview(
         if lat_ms > 0:
             api_latency_sum_30d += lat_ms
             api_latency_samples_30d += 1
+            api_latencies.append(lat_ms)
+            if lat_ms >= SLOW_REQUEST_MS:
+                api_slow_30d += 1
 
         if surface == "mcp":
             mcp_req_30d += 1
@@ -249,7 +282,9 @@ async def get_admin_ai_overview(
         if log_day in daily_buckets:
             if surface == "mcp":
                 daily_buckets[log_day]["mcp_requests"] += 1
-            elif surface != "playground":
+            elif surface == "playground":
+                daily_buckets[log_day]["playground_requests"] += 1
+            else:
                 daily_buckets[log_day]["rest_requests"] += 1
             daily_buckets[log_day]["api_credits"] += credits
 
@@ -428,9 +463,12 @@ async def get_admin_ai_overview(
             "rate_limited_today": rate_limited_24h,
             "active_users_30d": sum(1 for v in per_user_30d_req.values() if v > 0),
             "error_count_30d": error_count_30d,
+            "error_rate_pct": _rate_pct(error_count_30d, req_30d + error_count_30d),
             "avg_latency_ms": (
                 round(latency_sum_30d / latency_samples_30d) if latency_samples_30d > 0 else None
             ),
+            "p95_latency_ms": _nearest_rank_percentile(ai_latencies, 95),
+            "slow_requests_30d": ai_slow_30d,
             "total_registered_users": len(users_rows),
             "super_admin_count": super_admin_count,
             "ai_paused_users": ai_paused_count,
@@ -446,15 +484,19 @@ async def get_admin_ai_overview(
             "oauth_mcp_requests_30d": oauth_mcp_req_30d,
             "api_key_mcp_requests_30d": api_key_mcp_req_30d,
             "cmc_credits_30d": cmc_credits_30d,
+            "credits_today": credits_today,
             "cache_hit_rate_pct": (
                 round(100.0 * api_cache_hits_30d / api_req_30d, 2) if api_req_30d > 0 else None
             ),
             "error_count_30d": api_error_count_30d,
+            "error_rate_pct": _rate_pct(api_error_count_30d, api_req_30d),
             "avg_latency_ms": (
                 round(api_latency_sum_30d / api_latency_samples_30d)
                 if api_latency_samples_30d > 0
                 else None
             ),
+            "p95_latency_ms": _nearest_rank_percentile(api_latencies, 95),
+            "slow_requests_30d": api_slow_30d,
             "active_users_30d": api_active_users,
         },
         "daily_series": daily_series,

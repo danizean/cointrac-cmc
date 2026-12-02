@@ -86,7 +86,11 @@ function isBlockedHostname(hostname: string): boolean {
   if (octets.some((octet) => octet > 255)) return true;
   const [a, b] = octets;
   if (a === 0) return true;
+  if (a === 10) return true;
+  if (a === 127) return false;
   if (a === 169 && b === 254) return true;
   if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
   return false;
 }

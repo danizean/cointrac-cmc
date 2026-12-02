@@ -1,3 +1,18 @@
+import type { CookieOptions } from "@supabase/ssr";
+
+/**
+ * Session cookies stay SameSite=Lax. Production sets Secure so the browser
+ * will not send them on plain HTTP. HttpOnly is not set: the browser auth
+ * client has to read the session cookie to refresh it.
+ */
+export function supabaseCookieOptions(): CookieOptions {
+  return {
+    path: "/",
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  };
+}
+
 /**
  * Public Supabase client configuration for Next.js SSR & Browser Auth.
  *

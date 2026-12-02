@@ -26,7 +26,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
     eyebrow: "Trust & Privacy",
     title: "Privacy Policy",
     lede: "How CoinTrac handles account credentials, API keys, BYOK upstream headers, workspace records, and AI Analyst requests.",
-    updated: "Last updated: November 30, 2026",
+    updated: "Last updated: December 2, 2026",
     sections: [
       {
         id: "account-auth",
@@ -60,6 +60,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
         body: "CoinTrac runs deterministic Python analytics on self-hosted API/MCP servers (api.cointrac.xyz / mcp.cointrac.xyz), Next.js hosting (cointrac.xyz), Supabase PostgreSQL, and CoinMarketCap upstream endpoints.",
         items: [
           "When you invoke CoinTrac AI Analyst in /app/ai, your prompt and sanitized deterministic tool outputs (EvidenceEnvelope[T]) are sent to the configured inference provider (Muse Spark 1.3) under per-user daily quota accounting.",
+          "AI chat transcripts in the workspace are stored in this browser's localStorage so you can resume them on the same device. They are not a server-side archive. Use Clear local history in the chat sidebar to delete them.",
           "Account API keys, Supabase tokens, and BYOK x-cmc-api-key headers are never transmitted to AI model providers.",
         ],
       },
@@ -74,7 +75,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
     eyebrow: "Kepercayaan & Privasi",
     title: "Kebijakan Privasi",
     lede: "Bagaimana CoinTrac mengelola akun, API key, header BYOK CoinMarketCap, data workspace, dan permintaan CoinTrac AI Analyst.",
-    updated: "Diperbarui: 30 November 2026",
+    updated: "Diperbarui: 2 Desember 2026",
     sections: [
       {
         id: "account-auth",
@@ -108,6 +109,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
         body: "CoinTrac menjalankan analitik Python deterministik pada server API/MCP (api.cointrac.xyz / mcp.cointrac.xyz), frontend Next.js (cointrac.xyz), PostgreSQL Supabase, serta endpoint CoinMarketCap.",
         items: [
           "Saat Anda menggunakan CoinTrac AI Analyst di /app/ai, pertanyaan Anda beserta hasil tool deterministik tersanitasi (EvidenceEnvelope[T]) dikirim ke penyedia inferensi terkonfigurasi (Muse Spark 1.3) dengan penghitungan kuota harian per akun.",
+          "Transkrip chat AI di workspace disimpan di localStorage browser ini agar bisa dilanjutkan di perangkat yang sama. Itu bukan arsip di server. Gunakan Hapus riwayat lokal di sidebar chat untuk menghapusnya.",
           "API key akun, token Supabase, dan header BYOK x-cmc-api-key tidak pernah dikirim ke penyedia model AI.",
         ],
       },
@@ -138,7 +140,7 @@ const TERMS: Record<"en" | "id", LegalContent> = {
         body: "Upstream metrics depend on CoinMarketCap availability and tier entitlements.",
         items: [
           "Missing prices, volumes, or historical volatility/drawdown series remain null and are documented in limitations rather than replaced with zero.",
-          "Historical OHLCV metrics require a CoinMarketCap plan above Basic/Startup or a caller-supplied BYOK key.",
+          "Historical OHLCV uses /v5/cryptocurrency/ohlcv/historical, which Basic and Startup may call. A live HTTP 403 leaves those metrics null.",
           "Derivatives open interest reflects sampled pairs reported by CoinMarketCap v5 and falls back transparently to a spot-stress proxy when unavailable.",
         ],
       },
@@ -180,7 +182,7 @@ const TERMS: Record<"en" | "id", LegalContent> = {
         body: "Ketersediaan metrik bergantung pada respons upstream CoinMarketCap dan hak paket yang aktif.",
         items: [
           "Harga, volume, atau metrik volatilitas/drawdown yang tidak tersedia tetap bernilai null dan dijelaskan di field limitations—tidak pernah diganti angka 0.",
-          "Data OHLCV historis membutuhkan paket CoinMarketCap di atas Basic/Startup atau key BYOK milik pengguna.",
+          "OHLCV historis memakai /v5/cryptocurrency/ohlcv/historical, yang boleh dipanggil Basic dan Startup. HTTP 403 yang benar membuat metrik itu null.",
           "Open interest derivatif mencerminkan sampel pasangan CoinMarketCap v5 dan beralih jujur ke proxy spot-stress bila data derivatif tidak tersedia.",
         ],
       },

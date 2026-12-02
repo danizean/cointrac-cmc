@@ -34,6 +34,11 @@ describe("resolveIntelligenceTarget", () => {
     assert.equal(resolveIntelligenceTarget("http://api.example.com", ["health"], "").ok, false);
     assert.equal(resolveIntelligenceTarget("http://169.254.169.254", ["health"], "").ok, false);
     assert.equal(resolveIntelligenceTarget("https://metadata.google.internal", ["health"], "").ok, false);
+    assert.equal(resolveIntelligenceTarget("https://10.1.1.1", ["health"], "").ok, false);
+    assert.equal(resolveIntelligenceTarget("https://172.16.0.5", ["health"], "").ok, false);
+    assert.equal(resolveIntelligenceTarget("https://192.168.1.20", ["health"], "").ok, false);
+    assert.equal(resolveIntelligenceTarget("https://172.15.0.1", ["health"], "").ok, true);
+    assert.equal(resolveIntelligenceTarget("https://11.0.0.1", ["health"], "").ok, true);
 
     const remote = resolveIntelligenceTarget("https://api.example.com", ["health"], "");
     assert.equal(remote.ok, true);

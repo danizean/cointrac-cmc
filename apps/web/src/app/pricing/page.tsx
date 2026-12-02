@@ -11,11 +11,11 @@ export const metadata: Metadata = {
   title: "Pricing & Quotas — Free API Keys, MCP Access & BYOK",
   alternates: { canonical: "/pricing" },
   description:
-    "CoinTrac pricing and limits: free developer accounts with 5 active API keys, 60 req/min, 14 MCP tools, 0 credits on cache hit, and optional BYOK CoinMarketCap support.",
+    "CoinTrac pricing and limits: free developer accounts with 5 active API keys, 60 req/min, 15 MCP tools, 0 credits on cache hit, and optional BYOK CoinMarketCap support.",
   openGraph: {
     title: "CoinTrac Pricing & Quotas — Free Developer Beta",
     description:
-      "Start free with 5 active API keys, 60 req/min per key, 10 intelligence REST endpoints, and 14 Streamable HTTP MCP tools.",
+      "Start free with 5 active API keys, 60 req/min per key, 11 intelligence REST endpoints, and 14 Streamable HTTP MCP tools.",
     url: new URL("/pricing", site),
     type: "website",
     siteName: "CoinTrac",
@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "CoinTrac Pricing & Quotas",
     description:
-      "Currently free to use with 5 active API keys, 60 req/min, 14 MCP tools, and 0 credits on cache hit.",
+      "Currently free to use with 5 active API keys, 60 req/min, 15 MCP tools, and 0 credits on cache hit.",
     images: ["/brand/cointrac-logo.png"],
   },
 };

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "Connect MCP — Setup ChatGPT, Claude, Gemini & Hermes",
   alternates: { canonical: "/connect" },
   description:
-    "Connect ChatGPT, Claude, Gemini, Hermes, Python, or cURL to CoinTrac Streamable HTTP MCP over HTTPS with 14 tools, 6 resources, and 3 prompts.",
+    "Connect ChatGPT, Claude, Gemini, Hermes, Python, or cURL to CoinTrac Streamable HTTP MCP over HTTPS with 15 tools, 6 resources, and 3 prompts.",
 };
 
 export default function ConnectPage() {

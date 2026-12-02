@@ -170,7 +170,8 @@ export function WorkspaceOverview() {
   }, []);
 
   const loadOverviewProgressively = useCallback(async () => {
-    const keysPromise = fetchApiKeys().then((res) => {
+    const signal = AbortSignal.timeout(8_000);
+    const keysPromise = fetchApiKeys(signal).then((res) => {
       if (mountedRef.current) {
         setKeys({
           loading: false,
@@ -181,7 +182,7 @@ export function WorkspaceOverview() {
       return res;
     });
 
-    const mcpPromise = fetchMcpStatus().then((res) => {
+    const mcpPromise = fetchMcpStatus(signal).then((res) => {
       if (mountedRef.current) {
         setMcpStatus({
           loading: false,
@@ -192,7 +193,7 @@ export function WorkspaceOverview() {
       return res;
     });
 
-    const usagePromise = fetchUsage().then((res) => {
+    const usagePromise = fetchUsage(signal).then((res) => {
       if (mountedRef.current) {
         setUsage({
           loading: false,
@@ -203,7 +204,7 @@ export function WorkspaceOverview() {
       return res;
     });
 
-    const evPromise = fetchEvidenceList().then((res) => {
+    const evPromise = fetchEvidenceList(8, signal).then((res) => {
       if (mountedRef.current) {
         setEvidence({
           loading: false,

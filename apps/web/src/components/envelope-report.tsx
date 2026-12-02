@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AlertCircle, ArrowUpRight, ShieldCheck } from "lucide-react";
@@ -25,6 +26,8 @@ import type {
   DetectAnomaliesData,
   EvidenceEnvelope,
   HistoricalPerformanceData,
+  AltcoinSeasonCoin,
+  AltcoinSeasonData,
   MarketOverviewData,
   MarketRegimeData,
   ScanMoversData,
@@ -32,8 +35,15 @@ import type {
 } from "@/lib/types";
 import { useAppPreferences } from "./app-preferences";
 import { CoinLogo } from "./coin-logo";
-import { SectorRotationChart } from "./sector-rotation-chart";
 import { TradingDisclaimer } from "./trading-disclaimer";
+
+const SectorRotationChart = dynamic(
+  () => import("./sector-rotation-chart").then((mod) => mod.SectorRotationChart),
+  {
+    ssr: false,
+    loading: () => <div className="h-64 animate-pulse rounded-xl bg-muted/40" />,
+  },
+);
 import {
   AnomalyDirectionBadge,
   DataModeBadge,
@@ -84,6 +94,48 @@ function MetricTile({
         </div>
       ) : null}
       {sub ? <p className="mt-2 font-mono text-[11px] text-muted-foreground">{sub}</p> : null}
+    </div>
+  );
+}
+
+function AltSeasonCoinTable({
+  title,
+  rows,
+  quote,
+}: {
+  title: string;
+  rows: AltcoinSeasonCoin[];
+  quote: string;
+}) {
+  return (
+    <div className="overflow-hidden rounded-[14px] border border-border">
+      <p className="border-b border-border px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wide text-subtle-foreground">
+        {title}
+      </p>
+      {rows.length === 0 ? (
+        <p className="px-3 py-3 text-sm text-muted-foreground">{MISSING}</p>
+      ) : (
+        <table className="w-full text-left text-sm">
+          <tbody>
+            {rows.map((item) => (
+              <tr key={`${item.cmc_id ?? item.symbol}`} className="border-t border-border/70">
+                <td className="px-3 py-2">
+                  <Link href={`/app/assets?symbol=${encodeURIComponent(item.symbol)}`} className="inline-flex items-center gap-2">
+                    <CoinLogo cmcId={item.cmc_id} symbol={item.symbol} name={item.name} size="sm" />
+                    <span>{item.symbol}</span>
+                  </Link>
+                </td>
+                <td className={`px-3 py-2 text-right font-mono tabular-nums ${pctToneClass(item.excess_vs_btc_90d_pct)}`}>
+                  {formatPct(item.excess_vs_btc_90d_pct, { signed: true })}
+                </td>
+                <td className="px-3 py-2 text-right font-mono text-muted-foreground tabular-nums">
+                  {formatCompactQuoteCurrency(item.market_cap, quote)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
@@ -394,6 +446,104 @@ function renderToolData(envelope: EvidenceEnvelope) {
       );
     }
 
+    case "get_altcoin_season_index": {
+      const d = envelope.data as AltcoinSeasonData;
+      const seasonLabel =
+        d.season === "ALTCOIN_SEASON"
+          ? "ALTCOIN SEASON"
+          : d.season === "BITCOIN_SEASON"
+            ? "BITCOIN SEASON"
+            : d.season === "NEUTRAL"
+              ? "NEUTRAL"
+              : "UNLABELED";
+      const seasonClass =
+        d.season === "ALTCOIN_SEASON"
+          ? "border-positive/40 bg-positive/15 text-positive"
+          : d.season === "BITCOIN_SEASON"
+            ? "border-accent/40 bg-accent/15 text-accent"
+            : "border-border bg-background/70 text-muted-foreground";
+      return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-border bg-card-elevated/45 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-mono text-xs font-medium text-muted-foreground">
+                Altcoin Season Index
+              </span>
+              <span
+                className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${seasonClass}`}
+              >
+                {seasonLabel}
+              </span>
+            </div>
+            <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+              {d.index === null ? MISSING : d.index.toFixed(1)}
+            </span>
+          </div>
+          <div className="space-y-2">
+            <div className="relative h-2 overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full ${d.season === "ALTCOIN_SEASON" ? "bg-positive" : d.season === "BITCOIN_SEASON" ? "bg-accent" : "bg-primary"}`}
+                style={{ width: `${Math.max(0, Math.min(100, d.index ?? 0))}%` }}
+              />
+            </div>
+            <div className="flex justify-between font-mono text-[10px] text-subtle-foreground">
+              <span>0 Bitcoin</span>
+              <span>{d.bitcoin_season_max_index} BTC season</span>
+              <span>{d.altcoin_season_min_index} alt season</span>
+              <span>100</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
+            <MetricTile
+              label="Alts beating BTC"
+              value={`${d.outperforming_count} / ${d.sample_size}`}
+              sub={`target ${d.target_sample_size}, minimum ${d.minimum_sample_size}`}
+            />
+            <MetricTile
+              label="BTC 90d"
+              value={formatPct(d.btc_return_90d_pct, { signed: true })}
+              toneClass={pctToneClass(d.btc_return_90d_pct)}
+            />
+            <MetricTile
+              label="Median alt 90d"
+              value={formatPct(d.median_alt_return_90d_pct, { signed: true })}
+              toneClass={pctToneClass(d.median_alt_return_90d_pct)}
+            />
+            <MetricTile
+              label="90d breadth"
+              value={d.index === null ? MISSING : `${d.index.toFixed(1)}`}
+              barPct={d.index}
+              barClass="bg-primary"
+              sub="same-cohort 7d and 30d below"
+            />
+          </div>
+          {d.horizons.length > 0 && (
+            <div className="grid grid-cols-3 gap-2.5">
+              {d.horizons.map((horizon) => (
+                <MetricTile
+                  key={horizon.horizon}
+                  label={`${horizon.horizon} breadth`}
+                  value={horizon.index === null ? MISSING : horizon.index.toFixed(1)}
+                  sub={`${horizon.outperforming_count}/${horizon.sample_size} above BTC`}
+                  barPct={horizon.index}
+                />
+              ))}
+            </div>
+          )}
+          <div className="grid gap-3 lg:grid-cols-2">
+            <AltSeasonCoinTable title="Leading the 90d cohort" rows={d.leaders} quote={d.quote_currency} />
+            <AltSeasonCoinTable title="Lagging the 90d cohort" rows={d.laggards} quote={d.quote_currency} />
+          </div>
+          <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+            Excluded from the cohort: {d.exclusions.verified_stablecoin} stablecoins,{" "}
+            {d.exclusions.wrapped_asset} wrapped assets, {d.exclusions.tokenized_equity_rwa}{" "}
+            tokenized equities, {d.exclusions.leveraged_token} leveraged tokens,{" "}
+            {d.exclusions.missing_90d_return} missing 90d prints.
+          </p>
+        </div>
+      );
+    }
+
     case "analyze_market_regime": {
       const d = envelope.data as MarketRegimeData;
       return (
@@ -521,6 +671,26 @@ function renderToolData(envelope: EvidenceEnvelope) {
                       />
                       <span className="whitespace-nowrap">
                         {row.symbol}
+                        {row.trending_rank ? (
+                          <span className="ml-1.5 font-sans text-[10px] font-medium text-primary">
+                            Trending #{row.trending_rank}
+                          </span>
+                        ) : null}
+                        {row.gainer_rank ? (
+                          <span className="ml-1.5 font-sans text-[10px] font-medium text-positive">
+                            Gainer #{row.gainer_rank}
+                          </span>
+                        ) : null}
+                        {row.most_visited_rank ? (
+                          <span className="ml-1.5 font-sans text-[10px] font-medium text-muted-foreground">
+                            Visited #{row.most_visited_rank}
+                          </span>
+                        ) : null}
+                        {row.newly_listed ? (
+                          <span className="ml-1.5 font-sans text-[10px] font-medium text-primary">
+                            New
+                          </span>
+                        ) : null}
                         {row.name ? (
                           <span className="ml-1.5 hidden font-sans font-normal text-muted-foreground group-hover:text-link/80 sm:inline">
                             {row.name}
@@ -692,6 +862,23 @@ function renderToolData(envelope: EvidenceEnvelope) {
                 {d.cmc_id !== null ? `CMC ID #${d.cmc_id}` : "Canonical ID —"} ·{" "}
                 {d.quote_currency}
               </p>
+              {d.airdrop || d.holder_trend ? (
+                <p className="mt-1 font-sans text-[11px] text-muted-foreground">
+                  {d.airdrop
+                    ? `Airdrop ${d.airdrop.status}${d.airdrop.project_name ? ` · ${d.airdrop.project_name}` : ""}`
+                    : null}
+                  {d.airdrop && d.holder_trend ? " · " : null}
+                  {d.holder_trend
+                    ? `Holders ${formatInteger(d.holder_trend.holders)} · top 10 ${formatPct(
+                        d.holder_trend.top10_holding_ratio !== null &&
+                          Math.abs(d.holder_trend.top10_holding_ratio) <= 1
+                          ? d.holder_trend.top10_holding_ratio * 100
+                          : d.holder_trend.top10_holding_ratio,
+                        { decimals: 1 },
+                      )}`
+                    : null}
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -777,6 +964,46 @@ function renderToolData(envelope: EvidenceEnvelope) {
               ))}
             </div>
           )}
+
+          {d.dex && d.dex.contracts.length > 0 ? (
+            <div className="rounded-xl border border-border bg-background/60 px-4 py-3">
+              <p className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
+                DEX contract
+              </p>
+              <p className="mt-1 font-mono text-xs text-foreground">
+                {d.dex.contracts[0].platform_name} · {d.dex.contracts[0].address}
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                <MetricTile
+                  label="Honeypot"
+                  value={d.dex.security?.honeypot_status ?? UNAVAILABLE}
+                  sub={d.dex.security?.source ?? undefined}
+                />
+                <MetricTile
+                  label="Rug pull"
+                  value={d.dex.security?.rug_pull_status ?? UNAVAILABLE}
+                  sub={
+                    d.dex.security?.sell_tax_pct != null
+                      ? `Sell tax ${formatPct(d.dex.security.sell_tax_pct, { decimals: 1 })}`
+                      : (d.dex.security?.sell_tax ?? undefined)
+                  }
+                />
+                <MetricTile
+                  label="Pool liquidity"
+                  value={formatCompactQuoteCurrency(
+                    d.dex.top_pool?.liquidity_usd ?? null,
+                    d.quote_currency,
+                  )}
+                  sub={d.dex.top_pool?.exchange_name ?? undefined}
+                />
+                <MetricTile
+                  label="Security"
+                  value={d.dex.block_reason ? "BLOCKED" : (d.dex.security?.security_level ?? UNAVAILABLE)}
+                  sub={d.dex.block_reason ?? d.dex.security?.fake_token_status ?? undefined}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
       );
     }

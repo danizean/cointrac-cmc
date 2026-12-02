@@ -29,7 +29,8 @@ import {
 } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/toast";
 import { fetchEvidenceDetail, fetchEvidenceList } from "@/lib/api";
-import { useDeskCache, writeDeskCache } from "@/lib/desk-cache";
+import { CONTROL_PLANE_FRESH_MS } from "@/lib/control-plane-prefetch";
+import { deskCacheFresh, useDeskCache, writeDeskCache } from "@/lib/desk-cache";
 import { formatUtc } from "@/lib/format";
 import type { EvidenceRecord } from "@/lib/types";
 
@@ -160,7 +161,12 @@ export function WorkspaceEvidenceConsole() {
     mountedRef.current = true;
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void Promise.resolve().then(() => void loadList(false));
+      if (deskCacheFresh(EVIDENCE_LIST_CACHE_KEY, CONTROL_PLANE_FRESH_MS)) {
+        setInitialFetchDone(true);
+        setReferenceNowMs(Date.now());
+      } else {
+        void Promise.resolve().then(() => void loadList(false));
+      }
     }
     return () => {
       mountedRef.current = false;

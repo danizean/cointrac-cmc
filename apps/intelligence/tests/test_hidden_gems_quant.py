@@ -1,3 +1,4 @@
+import math
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -35,6 +36,8 @@ def _snap(
     tags: tuple[str, ...] = ("defi",),
     age_days: int = 90,
     critical_anomaly: bool = False,
+    funding_rate_8h: float | None = None,
+    open_interest: float | None = None,
 ) -> SnapshotInput:
     return SnapshotInput(
         canonical_provider_id=cid,
@@ -54,6 +57,8 @@ def _snap(
         rs_btc_30d=rs_btc_30d,
         rs_eth_7d=rs_eth_7d,
         date_added=NOW - timedelta(days=age_days),
+        open_interest=open_interest,
+        funding_rate_8h=funding_rate_8h,
         critical_anomaly_flag=critical_anomaly,
     )
 
@@ -259,3 +264,76 @@ def test_duplicate_ticker_ids_and_deterministic_explanation_and_regime_rules() -
     for item in exp["positive_evidence"]:  # type: ignore[attr-defined]
         assert item["evidence_id"] in valid_ids
     assert "AIX" in str(exp["summary"])
+
+
+def test_daily_sigma_skips_multi_day_gaps() -> None:
+    bars = _daily_series(20, ohlcv=False)
+    previous = bars[-2]
+    bars[-1] = OhlcvBar(
+        timestamp=previous.timestamp + timedelta(days=2),
+        close=previous.close * 1.5,
+        volume=bars[-1].volume,
+    )
+    with_gap = compute_historical_indicators(bars)
+    consecutive = compute_historical_indicators(bars[:-1])
+    assert with_gap.daily_sigma_30d == pytest.approx(consecutive.daily_sigma_30d)
+
+
+def test_extension_zscore_uses_log_return_not_annualized_sigma() -> None:
+    hist = HistoricalIndicators(
+        daily_bar_count=20,
+        bars_4h_count=0,
+        has_ohlcv_candles=False,
+        has_4h_candles=False,
+        daily_sigma_30d=0.04,
+        annualized_vol_30d=0.04 * math.sqrt(365.0),
+    )
+    scored = score_candidate(
+        _snap("5100", "ZED", r24=10.0),
+        _benchmark(),
+        now=NOW,
+        track="EARLY",
+        horizon="SWING",
+        profile="BASIC_CAPABILITY_PROFILE",
+        regime="RANGE_CONSOLIDATION",
+        historical=hist,
+    )
+    observed = next(
+        item for item in scored.observations if item.metric_name == "return_sigma_extension"
+    )
+    expected = math.log(1.10) / 0.04
+    assert observed.observed_value == pytest.approx(round(expected, 3))
+    assert "not annualized" in observed.interpretation
+    assert expected < 2.5
+
+
+def test_funding_threshold_uses_cmc_ratio_not_five_percent() -> None:
+    hist = compute_historical_indicators(_daily_series(40, ohlcv=False))
+    calm = score_candidate(
+        _snap("5201", "FUND", funding_rate_8h=0.0001, open_interest=1_000_000.0),
+        _benchmark(),
+        now=NOW,
+        track="CONFIRMED",
+        horizon="SWING",
+        profile="STARTUP_CAPABILITY_PROFILE",
+        regime="RISK_ON_ALTSEASON",
+        historical=hist,
+    )
+    crowded = score_candidate(
+        _snap("5202", "CROWD", funding_rate_8h=0.01, open_interest=1_000_000.0),
+        _benchmark(),
+        now=NOW,
+        track="CONFIRMED",
+        horizon="SWING",
+        profile="STARTUP_CAPABILITY_PROFILE",
+        regime="RISK_ON_ALTSEASON",
+        historical=hist,
+    )
+    calm_note = next(item for item in calm.observations if item.metric_name == "funding_rate_8h")
+    crowded_note = next(
+        item for item in crowded.observations if item.metric_name == "funding_rate_8h"
+    )
+    assert calm_note.direction == "POSITIVE"
+    assert crowded_note.direction == "NEGATIVE"
+    assert crowded.components["derivatives_positioning"].score == 45.0
+    assert calm.components["derivatives_positioning"].score == 80.0

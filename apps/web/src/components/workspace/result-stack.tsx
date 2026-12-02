@@ -1,11 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useState } from "react";
 import { useAppPreferences } from "@/components/app-preferences";
-import { EnvelopeFormattedReport } from "@/components/envelope-report";
-import { JsonViewer } from "@/components/json-viewer";
 import type { EvidenceEnvelope } from "@/lib/types";
 import { workspaceCopy } from "@/lib/workspace-copy";
+
+const EnvelopeFormattedReport = dynamic(
+  () => import("@/components/envelope-report").then((mod) => mod.EnvelopeFormattedReport),
+  { loading: () => <div className="h-48 animate-pulse rounded-2xl bg-muted/40" /> },
+);
+
+const JsonViewer = dynamic(() =>
+  import("@/components/json-viewer").then((mod) => mod.JsonViewer),
+);
 
 export function ResultStack({ envelopes }: { envelopes: EvidenceEnvelope[] }) {
   const { locale } = useAppPreferences();

@@ -268,7 +268,7 @@ class _RecordingGateway:
                     }
                 },
             }, meta
-        if endpoint == "/v2/cryptocurrency/ohlcv/historical":
+        if endpoint == "/v5/cryptocurrency/ohlcv/historical":
             if self.ohlcv_403:
                 raise CMCEndpointUnavailableError(
                     endpoint,
@@ -442,7 +442,7 @@ def test_capability_switching_startup_vs_basic_403_downgrade() -> None:
         assert run_up["status"] == "COMPLETED"
         assert run_up["evaluation_profile"] == "STARTUP_CAPABILITY_PROFILE"
         endpoints_up = {ep for ep, _ in gw_up.calls}
-        assert "/v2/cryptocurrency/ohlcv/historical" in endpoints_up
+        assert "/v5/cryptocurrency/ohlcv/historical" in endpoints_up
         assert "/v5/cryptocurrency/derivatives/market-pairs/list/latest" in endpoints_up
     finally:
         _cleanup()
@@ -557,7 +557,7 @@ def test_mid_run_cancellation_aborts_stage5() -> None:
         run = asyncio.run(store.get_scan(USER_A, resp.scan_run_id))
         assert run is not None
         assert run["status"] == "CANCELLED"
-        assert not any(ep == "/v2/cryptocurrency/ohlcv/historical" for ep, _ in gw.calls)
+        assert not any(ep == "/v5/cryptocurrency/ohlcv/historical" for ep, _ in gw.calls)
     finally:
         _cleanup()
 
