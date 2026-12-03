@@ -104,12 +104,39 @@ def _load_market_assets(symbols: Sequence[str]) -> list[dict[str, object]]:
         safe.append(normalized)
     if not safe:
         return []
+    client = supabase_client()
     filters = ",".join(f"symbol.ilike.{symbol}" for symbol in safe)
-    response = (
-        supabase_client().table("market_assets").select("cmc_id,symbol,rank").or_(filters).execute()
-    )
+    response = client.table("market_assets").select("cmc_id,symbol,rank").or_(filters).execute()
     data = response.data or []
-    return [row for row in data if isinstance(row, dict)]
+    rows = [row for row in data if isinstance(row, dict)]
+    found_syms = {
+        str(row.get("symbol") or "").strip().upper()
+        for row in rows
+        if isinstance(row.get("cmc_id"), int)
+    }
+    missing = [symbol for symbol in safe if symbol not in found_syms]
+    if missing:
+        try:
+            hg_filters = ",".join(f"symbol.ilike.{symbol}" for symbol in missing)
+            hg_resp = (
+                client.table("hg_assets")
+                .select("canonical_provider_id,symbol")
+                .eq("canonical_provider", "coinmarketcap")
+                .or_(hg_filters)
+                .execute()
+            )
+            for row in hg_resp.data or []:
+                if not isinstance(row, dict):
+                    continue
+                raw_id = str(row.get("canonical_provider_id") or "").strip()
+                raw_sym = str(row.get("symbol") or "").strip()
+                if raw_id.isdigit() and raw_sym:
+                    cmc_id = int(raw_id)
+                    if cmc_id > 0:
+                        rows.append({"cmc_id": cmc_id, "symbol": raw_sym, "rank": None})
+        except Exception:
+            pass
+    return rows
 
 
 def as_float(value: object) -> float | None:

@@ -1028,7 +1028,6 @@ async def get_market_overview(
         request_parameters={"quote_currency": quote_currency},
         field_provenance=field_prov,
         warnings=overview_warnings,
-        freshness_override=Freshness.STALE if hist_skewed else None,
     )
 
 
@@ -1640,6 +1639,15 @@ def _is_native_coin_placeholder(
     return bool(contracts and is_native_placeholder_contract(contracts[0].address))
 
 
+def _record_skipped_endpoints(collector: Collector, *endpoints: str) -> None:
+    """Record pre-network skipped endpoints so evidence.cmc_endpoints_skipped stays accurate."""
+    seen = {record.endpoint for record in collector.records}
+    for endpoint in endpoints:
+        if endpoint not in seen:
+            collector.records.append(CallRecord(endpoint, network_dispatched=False))
+            seen.add(endpoint)
+
+
 async def _load_dex_profile(
     collector: Collector,
     info: dict[str, object],
@@ -1653,7 +1661,19 @@ async def _load_dex_profile(
     contracts = contracts_from_info(info, cmc_id)
     if not contracts:
         return None, []
+    want_kline = want_candles and quote_currency.strip().upper() == "USD"
+    skipped_dex = [SECURITY, POOLS, *([KLINE_CANDLES] if want_kline else [])]
     if _is_native_coin_placeholder(info, cmc_id, contracts):
+        if any(item.platform_id is None for item in contracts):
+            platforms, _ = await collector.get_optional(
+                PLATFORM_LIST,
+                {},
+                ttl_seconds=86400,
+                context_label="DEX platform list",
+            )
+            if platforms:
+                contracts = bind_platforms(contracts, platform_index(platforms))
+        _record_skipped_endpoints(collector, *skipped_dex)
         notes.append(
             "DEX security, pool, and k-line lookups were skipped for native placeholder "
             "contract(s)."
@@ -1673,6 +1693,7 @@ async def _load_dex_profile(
         )
     primary = select_primary_dex_contract(contracts)
     if primary is None:
+        _record_skipped_endpoints(collector, *skipped_dex)
         notes.append(
             "DEX security, pool, and k-line lookups were skipped because no non-placeholder "
             "contract address was available."
@@ -1707,7 +1728,6 @@ async def _load_dex_profile(
             f"{primary.address}."
         )
     primary = canonical_primary
-    want_kline = want_candles and quote_currency.strip().upper() == "USD"
     security_task = collector.get_optional(
         SECURITY,
         {"platformName": primary.platform_name, "address": primary.address},
@@ -1867,10 +1887,14 @@ async def analyze_asset(
 
         async def _holders() -> tuple[HolderTrendData | None, str | None]:
             if not params.include_dex:
+                if contracts:
+                    _record_skipped_endpoints(collector, HOLDERS_TREND)
                 return None, None
             if not _capability_allows(bound, HOLDERS_TREND, collector.override):
                 return None, "plan"
             if contract is None or _scripted_skips(collector, HOLDERS_TREND):
+                if contracts:
+                    _record_skipped_endpoints(collector, HOLDERS_TREND)
                 return None, None
             payload, note = await _optional_startup_payload(
                 collector,
@@ -1888,6 +1912,14 @@ async def analyze_asset(
 
         async def _dex_or_skip() -> tuple[DexProfileData | None, list[tuple[datetime, float]]]:
             if not params.include_dex:
+                if contracts:
+                    want_kline = not closes and params.quote_currency.strip().upper() == "USD"
+                    _record_skipped_endpoints(
+                        collector,
+                        SECURITY,
+                        POOLS,
+                        *([KLINE_CANDLES] if want_kline else []),
+                    )
                 notes.append(
                     "DEX profile and holder trend lookups were skipped (include_dex=false)."
                 )
@@ -2612,7 +2644,7 @@ async def analyze_market_regime(
         fear_greed_value=fg_value,
         btc_outperforming_median_alt=outperforming,
         breadth_sample_size=len(known_changes),
-        stale_inputs=live_stale or hist_skewed,
+        stale_inputs=live_stale,
         fear_greed_avg_7d=fear_trends.get("fear_greed_avg_7d"),
         fear_greed_avg_30d=fear_trends.get("fear_greed_avg_30d"),
         fear_greed_change_7d=fear_trends.get("fear_greed_change_7d"),
@@ -2700,7 +2732,7 @@ async def analyze_market_regime(
         methodology_parameters={
             "quote_currency": quote_currency,
             "breadth_sample_size": len(known_changes),
-            "stale_inputs": live_stale or hist_skewed,
+            "stale_inputs": live_stale,
             "historical_context_ttl_seconds": HISTORICAL_TREND_TTL_SECONDS,
             "historical_context_skew_hours": skew_hours,
             "stabilizing_7d_majors_count": stabilizing_7d_majors,
@@ -2747,7 +2779,6 @@ async def analyze_market_regime(
             ),
         },
         warnings=regime_warnings,
-        freshness_override=Freshness.STALE if hist_skewed else None,
     )
 
 
@@ -4671,12 +4702,16 @@ async def get_capabilities(deps: ServiceDeps | None = None) -> EvidenceEnvelope[
             cache_hit=True,
         ),
         limitations=limitations,
-        agent_actions=[
-            AgentAction(
-                reason="Use a snapshot-backed overview when a tool is in fallback mode.",
-                suggested_tool="get_market_overview",
-            )
-        ],
+        agent_actions=(
+            [
+                AgentAction(
+                    reason="Use a snapshot-backed overview when a tool is in fallback mode.",
+                    suggested_tool="get_market_overview",
+                )
+            ]
+            if any(tool.mode == "fallback" for tool in tools)
+            else []
+        ),
     )
 
 

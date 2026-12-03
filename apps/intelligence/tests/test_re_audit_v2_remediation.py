@@ -804,4 +804,231 @@ async def test_playground_surface_header_requires_verified_jwt(
     assert ctx_jwt.surface == "playground"
 
 
+@pytest.mark.asyncio
+async def test_regime_skewed_history_not_double_downgraded_and_overview_not_forced_stale() -> None:
+    from datetime import timedelta
+
+    from tests.test_services import Book, MemoryEvidence, SectorBook
+
+    from app.services.intelligence import (
+        FEAR,
+        GLOBAL,
+        GLOBAL_HISTORICAL,
+        CapabilityMap,
+        ServiceDeps,
+        analyze_market_regime,
+        get_market_overview,
+    )
+
+    live_now = datetime(2026, 12, 3, 5, 0, tzinfo=UTC)
+    hist_lag = live_now - timedelta(hours=14.8)
+
+    class SkewGateway:
+        async def fetch(self, endpoint: str, params: dict[str, object], _ttl=None, _ov=None):
+            h = common_handlers()
+            from tests.test_services import coin as make_coin
+            from tests.test_services import listings as make_listings
+
+            from app.services.intelligence import LISTINGS
+
+            bearish = [
+                make_coin(
+                    i + 1,
+                    f"C{i + 1}" if i > 0 else "BTC",
+                    -3.0,
+                    change_7d=-8.0,
+                )
+                for i in range(12)
+            ]
+            h[LISTINGS] = make_listings(*bearish)
+            h[GLOBAL] = {
+                "data": {
+                    "quote": {
+                        "USD": {
+                            "total_market_cap": 2.4e12,
+                            "total_volume_24h": 9.0e10,
+                            "total_market_cap_yesterday_percentage_change": -2.5,
+                        }
+                    },
+                    "btc_dominance": 56.0,
+                    "eth_dominance": 12.0,
+                    "btc_dominance_24h_percentage_change": 0.4,
+                },
+                "status": STATUS,
+            }
+            h[FEAR] = {
+                "data": {"value": 15, "value_classification": "Extreme Fear"},
+                "status": STATUS,
+            }
+            h[GLOBAL_HISTORICAL] = {
+                "data": {
+                    "quotes": [
+                        {
+                            "timestamp": (hist_lag - timedelta(days=30 - i)).isoformat(),
+                            "quote": {
+                                "USD": {
+                                    "total_market_cap": 2.5e12 - i * 1e9,
+                                    "btc_dominance": 55.5,
+                                }
+                            },
+                        }
+                        for i in range(31)
+                    ]
+                },
+                "status": STATUS,
+            }
+            if endpoint == GLOBAL_HISTORICAL:
+                return h[endpoint], FetchMeta(
+                    data_mode="CACHED",
+                    freshness="AGING",
+                    cache_hit=True,
+                    credit_cost=0,
+                    source_timestamp=hist_lag,
+                    retrieved_at=live_now,
+                )
+            return h[endpoint], FetchMeta(
+                data_mode="LIVE",
+                freshness="FRESH",
+                cache_hit=False,
+                credit_cost=1,
+                source_timestamp=live_now,
+                retrieved_at=live_now,
+            )
+
+    class AllowAll(CapabilityMap):
+        def allows(self, endpoint: str) -> bool:
+            return True
+
+    deps = ServiceDeps(
+        gateway=SkewGateway(),
+        evidence=MemoryEvidence(),
+        assets=Book(),
+        sectors=SectorBook(),
+        capabilities=AllowAll(),
+        now=lambda: live_now,
+    )
+    ov = await get_market_overview("USD", deps=deps)
+    assert ov.evidence.freshness == Freshness.AGING
+    assert ov.field_provenance is not None
+    assert ov.field_provenance["historical_trends_7d_30d"].freshness == Freshness.STALE
+    assert any("HISTORICAL_MACRO_CACHE_SKEW" in w for w in ov.warnings)
+
+    reg = await analyze_market_regime("USD", deps=deps)
+    assert reg.data.regime == "RISK_OFF_STRESS"
+    assert reg.data.signal_conflict is False
+    assert reg.data.confidence == "MEDIUM"
+    assert reg.evidence.freshness == Freshness.AGING
+    assert reg.methodology.parameters is not None
+    assert reg.methodology.parameters["stale_inputs"] is False
+
+
+@pytest.mark.asyncio
+async def test_native_eth_and_include_dex_false_populate_skipped_and_platform_ids() -> None:
+    handlers = common_handlers()
+    handlers[INFO] = {
+        "data": {
+            "1027": {
+                "id": 1027,
+                "symbol": "ETH",
+                "tags": ["layer-1"],
+                "contract_address": [
+                    {
+                        "contract_address": "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                        "platform": {"name": "Ethereum"},
+                    }
+                ],
+            }
+        },
+        "status": STATUS,
+    }
+    handlers[PLATFORM_LIST] = {"data": [{"id": 1, "n": "Ethereum"}], "status": STATUS}
+    deps, _ = envelope_deps(Scripted(handlers))
+    eth_res = await analyze_asset(AnalyzeAssetInput(symbol="ETH"), deps=deps)
+    assert eth_res.status == EvidenceStatus.OK
+    assert eth_res.data.dex is not None
+    assert eth_res.data.dex.contracts[0].platform_id == 1
+    assert SECURITY in eth_res.evidence.cmc_endpoints_skipped
+    assert POOLS in eth_res.evidence.cmc_endpoints_skipped
+    assert HOLDERS_TREND in eth_res.evidence.cmc_endpoints_skipped
+
+    sol_handlers = common_handlers()
+    sol_handlers[INFO] = {
+        "data": {
+            "5426": {
+                "id": 5426,
+                "symbol": "SOL",
+                "tags": ["layer-1"],
+                "contract_address": [
+                    {
+                        "contract_address": "So11111111111111111111111111111111111111112",
+                        "platform": {"name": "Solana"},
+                    }
+                ],
+            }
+        },
+        "status": STATUS,
+    }
+    deps_nodex, _ = envelope_deps(Scripted(sol_handlers))
+    nodex_res = await analyze_asset(
+        AnalyzeAssetInput(symbol="SOL", include_dex=False), deps=deps_nodex
+    )
+    assert SECURITY in nodex_res.evidence.cmc_endpoints_skipped
+    assert POOLS in nodex_res.evidence.cmc_endpoints_skipped
+    assert HOLDERS_TREND in nodex_res.evidence.cmc_endpoints_skipped
+
+
+def test_load_market_assets_falls_back_to_hg_assets(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.adapters.normalizer as norm_mod
+    import app.core.db as db_mod
+
+    class _FakeTable:
+        def __init__(self, name: str) -> None:
+            self._name = name
+            self._or_filter = ""
+
+        def select(self, *_args: object) -> _FakeTable:
+            return self
+
+        def eq(self, *_args: object) -> _FakeTable:
+            return self
+
+        def or_(self, expr: str) -> _FakeTable:
+            self._or_filter = expr
+            return self
+
+        def execute(self) -> SimpleNamespace:
+            if self._name == "market_assets":
+                return SimpleNamespace(data=[{"cmc_id": 1, "symbol": "BTC", "rank": 1}])
+            if self._name == "hg_assets":
+                assert "FOLKS" in self._or_filter and "哈基米" in self._or_filter
+                return SimpleNamespace(
+                    data=[
+                        {"canonical_provider_id": "38864", "symbol": "FOLKS"},
+                        {"canonical_provider_id": "38679", "symbol": "哈基米"},
+                    ]
+                )
+            return SimpleNamespace(data=[])
+
+    class _FakeDB:
+        def table(self, name: str) -> _FakeTable:
+            return _FakeTable(name)
+
+    monkeypatch.setattr(db_mod, "supabase_client", lambda: _FakeDB())
+    rows = norm_mod._load_market_assets(["BTC", "FOLKS", "哈基米"])
+    assert {"cmc_id": 1, "symbol": "BTC", "rank": 1} in rows
+    assert {"cmc_id": 38864, "symbol": "FOLKS", "rank": None} in rows
+    assert {"cmc_id": 38679, "symbol": "哈基米", "rank": None} in rows
+
+
+@pytest.mark.asyncio
+async def test_get_capabilities_omits_fallback_action_when_all_tools_full() -> None:
+    from app.services.intelligence import get_capabilities
+
+    deps, _ = envelope_deps(Scripted(common_handlers()))
+    cap = await get_capabilities(deps=deps)
+    assert all(tool.mode == "full" for tool in cap.data.tools)
+    assert cap.agent_actions == []
+
+
+
 

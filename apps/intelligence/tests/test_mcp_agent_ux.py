@@ -40,7 +40,8 @@ async def test_get_capabilities_uses_no_cmc_credits() -> None:
     rendered = result.model_dump_json()
     assert '"cmc_credit_cost":0' in rendered or '"cmc_credit_cost": 0' in rendered
     assert '"cmc_endpoints_called":[]' in rendered or '"cmc_endpoints_called": []' in rendered
-    assert "fallback" in rendered
+    assert '"mode":"full"' in rendered or '"mode": "full"' in rendered
+    assert '"agent_actions":[]' in rendered or '"agent_actions": []' in rendered
     assert evidence.records[-1].tool_name == "get_capabilities"
     assert evidence.records[-1].credit_cost == 0
     assert evidence.records[-1].endpoints_called == []
