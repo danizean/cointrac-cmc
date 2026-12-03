@@ -15,7 +15,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "CoinTrac Pricing & Quotas — Free Developer Beta",
     description:
-      "Start free with 5 active API keys, 60 req/min per key, 10 intelligence REST endpoints, and 14 Streamable HTTP MCP tools.",
+      "Start free with 5 active API keys, 60 req/min per account, 10 intelligence REST endpoints, and 14 Streamable HTTP MCP tools.",
     url: new URL("/pricing", site),
     type: "website",
     siteName: "CoinTrac",

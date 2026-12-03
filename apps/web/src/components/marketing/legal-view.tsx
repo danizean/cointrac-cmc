@@ -51,7 +51,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
         body: "Intelligence calls and workspace workflows persist scoped audit telemetry tied strictly to your user_id via PostgreSQL Row-Level Security (RLS) so other accounts cannot view or query your records.",
         items: [
           "Every tool invocation writes an EvidenceEnvelope[T] audit entry (tool name, endpoints called, timestamps, credit cost, and limitations) scoped to your account.",
-          "Hidden Gem Discovery V1.2 scan runs, scored candidates, watchlists, alert rules, and T+1/3/7/14/30d outcome checkpoints persist within your private workspace.",
+          "Hidden Gem Discovery v1.3.1 scan runs, scored candidates, watchlists, alert rules, and T+1/3/7/14/30d outcome checkpoints persist within your private workspace.",
         ],
       },
       {
@@ -100,7 +100,7 @@ const PRIVACY: Record<"en" | "id", LegalContent> = {
         body: "Pemanggilan intelijen dan alur kerja workspace menyimpan telemetri audit yang terisolasi pada user_id Anda melalui PostgreSQL Row-Level Security (RLS) sehingga akun lain tidak dapat mengakses data Anda.",
         items: [
           "Setiap pemanggilan tool mencatat audit EvidenceEnvelope[T] (nama tool, endpoint upstream, timestamp, kredit CMC, dan limitations) milik akun Anda.",
-          "Hasil scan Hidden Gem Discovery V1.2, kandidat terskor, watchlist, aturan alert, dan checkpoint evaluasi T+1/3/7/14/30 hari disimpan terisolasi di workspace akun Anda.",
+          "Hasil scan Hidden Gem Discovery v1.3.1, kandidat terskor, watchlist, aturan alert, dan checkpoint evaluasi T+1/3/7/14/30 hari disimpan terisolasi di workspace akun Anda.",
         ],
       },
       {
@@ -146,17 +146,17 @@ const TERMS: Record<"en" | "id", LegalContent> = {
       },
       {
         id: "hidden-gems-ai",
-        title: "3. Hidden Gem V1.2 & CoinTrac AI Analyst Disclosures",
+        title: "3. Hidden Gem v1.3.1 & CoinTrac AI Analyst Disclosures",
         body: "Experimental discovery scoring and AI synthesis tools remain informational decision-support aids only.",
         items: [
-          "Hidden Gem V1.2 scores (Momentum, Tradeability, Risk pillars), Decision Bands, and historical T+1/3/7/14/30d outcome checkpoints reflect past or heuristic snapshots—not future profit guarantees or slippage-free execution signals.",
+          "Hidden Gem v1.3.1 scores (Momentum, Tradeability, Risk pillars), Decision Bands, and historical T+1/3/7/14/30d outcome checkpoints reflect past or heuristic snapshots—not future profit guarantees or slippage-free execution signals.",
           "CoinTrac AI Analyst queries operate within isolated daily request and token allowances and may simplify or omit context; always verify outputs against the cited evidence_id and primary market data.",
         ],
       },
       {
         id: "quotas-acceptable-use",
         title: "4. Quotas & Acceptable Use",
-        body: "Standard free accounts include up to 5 active API keys and a shared rate limit of 60 requests per minute per tenant/key. Automated abuse, scraping beyond rate limits, or bypassing authentication controls is prohibited.",
+        body: "Standard free accounts include up to 5 active API keys and a shared rate limit of 60 requests per minute per account (shared across active keys). Automated abuse, scraping beyond rate limits, or bypassing authentication controls is prohibited.",
       },
       {
         id: "availability-contact",
@@ -188,17 +188,17 @@ const TERMS: Record<"en" | "id", LegalContent> = {
       },
       {
         id: "hidden-gems-ai",
-        title: "3. Pengungkapan Hidden Gem V1.2 & CoinTrac AI Analyst",
+        title: "3. Pengungkapan Hidden Gem v1.3.1 & CoinTrac AI Analyst",
         body: "Skoring discovery eksperimental dan sintesis AI semata-mata merupakan alat bantu informasi.",
         items: [
-          "Skor Hidden Gem V1.2 (pilar Momentum, Tradeability, Risk), Decision Band, dan checkpoint outcome T+1/3/7/14/30 hari mencerminkan snapshot historis/heuristik—bukan jaminan profit maupun sinyal eksekusi bebas slippage.",
+          "Skor Hidden Gem v1.3.1 (pilar Momentum, Tradeability, Risk), Decision Band, dan checkpoint outcome T+1/3/7/14/30 hari mencerminkan snapshot historis/heuristik—bukan jaminan profit maupun sinyal eksekusi bebas slippage.",
           "CoinTrac AI Analyst beroperasi dalam kuota harian terisolasi dan berpotensi menyederhanakan konteks; selalu verifikasi hasil AI terhadap evidence_id dan data sumber.",
         ],
       },
       {
         id: "quotas-acceptable-use",
         title: "4. Kuota & Penggunaan Wajar",
-        body: "Akun gratis standar mencakup hingga 5 API key aktif dengan batas 60 request/menit per akun/key. Penyalahgunaan kuota, upaya melewati batas rate limit, atau akses tidak sah dilarang.",
+        body: "Akun gratis standar mencakup hingga 5 API key aktif dengan batas 60 request/menit per akun (dibagi antar API key aktif). Penyalahgunaan kuota, upaya melewati batas rate limit, atau akses tidak sah dilarang.",
       },
       {
         id: "availability-contact",

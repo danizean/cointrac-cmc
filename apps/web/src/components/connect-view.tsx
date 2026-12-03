@@ -2,9 +2,9 @@
 
 import { ArrowUpRight, BookOpen, Layers, Plug, Terminal } from "lucide-react";
 import {
+  allMcpTools,
   PROMPT_CATALOG,
   RESOURCE_CATALOG,
-  TOOL_CATALOG,
 } from "@/lib/catalog";
 import { useAppPreferences } from "./app-preferences";
 import { ConnectSnippets } from "./connect-snippets";
@@ -17,6 +17,7 @@ interface ConnectViewProps {
 
 export function ConnectView({ mcpUrl, docsUrl, apiBaseUrl }: ConnectViewProps) {
   const { t } = useAppPreferences();
+  const tools = allMcpTools();
 
   return (
     <main id="content" className="relative overflow-x-clip">
@@ -95,7 +96,7 @@ export function ConnectView({ mcpUrl, docsUrl, apiBaseUrl }: ConnectViewProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {TOOL_CATALOG.map((tool) => (
+                  {tools.map((tool) => (
                     <tr key={tool.name} className="transition-colors hover:bg-card-elevated/50">
                       <td className="whitespace-nowrap px-4 py-3.5 font-mono font-semibold text-link">
                         {tool.name}

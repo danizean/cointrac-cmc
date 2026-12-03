@@ -2130,7 +2130,7 @@ class HiddenGemService:
                 classification=classification,
                 eligibility=eligibility,
                 run_id=effective_run_id,
-                limit=max(1000, (offset + limit) * 4 + 50),
+                limit=max(10_000, (offset + limit) * 4 + 50),
                 offset=0,
             )
             deduped = self._deduplicate_candidate_rows(raw_rows)
@@ -2166,7 +2166,7 @@ class HiddenGemService:
         cp_raw = detail.get("outcome_checkpoint")
 
         explanation = row.get("explanation")
-        if explanation is None and row.get("adjusted_score") is not None:
+        if self._explanation_needs_refresh(explanation, row, evidence_rows):
             explanation = self._lazy_explanation(row, evidence_rows)
             await self.store.set_candidate_explanation(user_id, candidate_id, explanation)
 
@@ -2288,6 +2288,51 @@ class HiddenGemService:
             observations=(),
         )
         return build_deterministic_explanation(synthetic, evidence_rows)
+
+    @staticmethod
+    def _explanation_needs_refresh(
+        explanation: object,
+        row: dict[str, object],
+        evidence_rows: list[dict[str, object]],
+    ) -> bool:
+        """Detect missing or stale candidate explanations needing regeneration."""
+        if not isinstance(explanation, dict) or not explanation:
+            return True
+        positive_ids = {
+            str(item.get("evidence_id") or "")
+            for item in (explanation.get("positive_evidence") or [])
+            if isinstance(item, dict) and item.get("evidence_id")
+        }
+        positive_ev_ids = {
+            str(e.get("id") or "")
+            for e in evidence_rows
+            if isinstance(e, dict) and str(e.get("direction") or "") == "POSITIVE" and e.get("id")
+        }
+        for risk in explanation.get("key_risks") or []:
+            if not isinstance(risk, dict):
+                continue
+            eid = str(risk.get("evidence_id") or "")
+            if eid and (eid in positive_ids or eid in positive_ev_ids):
+                return True
+        rejections = row.get("rejection_reasons")
+        if isinstance(rejections, list) and rejections:
+            neg_ids = {
+                str(item.get("evidence_id") or "")
+                for item in (explanation.get("negative_evidence") or [])
+                if isinstance(item, dict)
+            }
+            if not any(nid.startswith("rejection:") for nid in neg_ids):
+                return True
+        penalties = row.get("penalties")
+        if isinstance(penalties, list) and penalties:
+            risk_ids = {
+                str(item.get("evidence_id") or "")
+                for item in (explanation.get("key_risks") or [])
+                if isinstance(item, dict)
+            }
+            if not any(rid.startswith("penalty:") for rid in risk_ids):
+                return True
+        return False
 
     async def list_configs(self, user_id: str) -> list[ScanConfigItem]:
         rows = await self.store.list_configs(user_id)
@@ -2474,7 +2519,7 @@ class HiddenGemService:
                 classification=params.classification,
                 eligibility=params.eligibility,
                 run_id=effective_run_id,
-                limit=max(1000, (params.offset + params.limit) * 4 + 50),
+                limit=max(10_000, (params.offset + params.limit) * 4 + 50),
                 offset=0,
             )
             deduped = self._deduplicate_candidate_rows(raw_rows)
@@ -2634,6 +2679,12 @@ class HiddenGemService:
                 data=HiddenGemDetailData(found=False, detail=None),
                 metrics=["component_scores", "effective_weights", "outcome_checkpoint"],
                 window="candidate_detail",
+                methodology_version=HIDDEN_GEM_SCORE_VERSION,
+                methodology_parameters={
+                    "candidate_id": params.candidate_id,
+                    "found": False,
+                    "stale_sla_hours": DEFAULT_HIDDEN_GEM_STALE_HOURS,
+                },
                 asset_cmc_ids=[],
                 timestamps=[],
                 limitations=limitations,
@@ -2713,6 +2764,15 @@ class HiddenGemService:
             data=HiddenGemDetailData(found=True, detail=detail),
             metrics=["component_scores", "effective_weights", "evidence", "outcome_checkpoint"],
             window="candidate_detail",
+            methodology_version=detail.candidate.score_version or HIDDEN_GEM_SCORE_VERSION,
+            methodology_parameters={
+                "liquidity_mode": detail.candidate.liquidity_mode,
+                "discovery_track": detail.candidate.discovery_track,
+                "trading_horizon": detail.candidate.trading_horizon,
+                "eligibility_status": detail.candidate.eligibility_status,
+                "classification": detail.candidate.classification,
+                "stale_sla_hours": DEFAULT_HIDDEN_GEM_STALE_HOURS,
+            },
             asset_cmc_ids=cmc_ids,
             timestamps=timestamps,
             limitations=limitations,

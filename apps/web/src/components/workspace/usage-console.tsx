@@ -77,6 +77,23 @@ function capabilityTone(status: string): "positive" | "warning" | "neutral" {
   return "neutral";
 }
 
+function requestCacheBadge(req: {
+  cache_hit: boolean;
+  credit_cost: number;
+  status_code: number;
+}): { label: string; tone: "info" | "warning" | "neutral" } {
+  if (req.cache_hit) {
+    return { label: "CACHED", tone: "info" };
+  }
+  if (req.credit_cost > 0) {
+    return { label: "LIVE", tone: "neutral" };
+  }
+  if (req.status_code >= 400) {
+    return { label: "ERROR", tone: "warning" };
+  }
+  return { label: "0 CR", tone: "neutral" };
+}
+
 function ToolLabel({ name }: { name: string }) {
   if (name === "hidden_gem_scan") {
     return (
@@ -659,9 +676,10 @@ export function UsageConsole() {
                           {req.surface}
                         </td>
                         <td className="px-4 py-2.5 whitespace-nowrap">
-                          <Badge tone={req.cache_hit ? "info" : "neutral"}>
-                            {req.cache_hit ? "CACHED" : "LIVE"}
-                          </Badge>
+                          {(() => {
+                            const badge = requestCacheBadge(req);
+                            return <Badge tone={badge.tone}>{badge.label}</Badge>;
+                          })()}
                         </td>
                         <td className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground">
                           {formatLatency(req.latency_ms)}
@@ -699,9 +717,10 @@ export function UsageConsole() {
                           </Badge>
                         ) : null}
                       </div>
-                      <Badge tone={req.cache_hit ? "info" : "neutral"}>
-                        {req.cache_hit ? "CACHED" : "LIVE"}
-                      </Badge>
+                      {(() => {
+                        const badge = requestCacheBadge(req);
+                        return <Badge tone={badge.tone}>{badge.label}</Badge>;
+                      })()}
                     </div>
                     <p className="font-mono text-[11px] text-subtle-foreground">
                       {formatUtcTimestamp(req.created_at)} · {req.surface.toUpperCase()} ·{" "}

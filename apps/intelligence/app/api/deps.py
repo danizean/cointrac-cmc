@@ -144,17 +144,22 @@ class SupabaseKeyDirectory:
                 if prof_rows:
                     raw_status = prof_rows[0].get("account_status")
                     account_status = str(raw_status) if raw_status is not None else None
-                keys_resp = (
-                    supabase_client()
-                    .table("api_keys")
-                    .select("rate_limit_per_min")
-                    .eq("user_id", str(user_id))
-                    .eq("is_active", True)
-                    .is_("revoked_at", "null")
-                    .execute()
-                )
-                limits = [int(k["rate_limit_per_min"]) for k in keys_resp.data or []]
-                resolved_limit = min(limits) if limits else _JWT_DEFAULT_LIMIT
+                with self._lock:
+                    cached_lim = self._limit_cache.get(str(user_id))
+                    if cached_lim is not None and cached_lim[0] > time.monotonic():
+                        resolved_limit = cached_lim[1]
+                if resolved_limit is None:
+                    keys_resp = (
+                        supabase_client()
+                        .table("api_keys")
+                        .select("rate_limit_per_min")
+                        .eq("user_id", str(user_id))
+                        .eq("is_active", True)
+                        .is_("revoked_at", "null")
+                        .execute()
+                    )
+                    limits = [int(k["rate_limit_per_min"]) for k in keys_resp.data or []]
+                    resolved_limit = min(limits) if limits else _JWT_DEFAULT_LIMIT
             rec = ApiKeyRecord(
                 key_id=str(row["id"]),
                 key_hash=str(row["key_hash"]),
@@ -496,6 +501,11 @@ async def require_api_key(
         include_in_schema=False,
     ),
     x_cmc_api_key: str | None = Security(_cmc_byok_scheme),
+    x_cointrac_surface: str | None = Header(
+        default=None,
+        alias="x-cointrac-surface",
+        include_in_schema=False,
+    ),
 ) -> AuthContext:
     """Resolve a principal from a verified JWT or a hashed CoinTrac API key."""
     if x_retired_key is not None and x_retired_key.strip():
@@ -549,10 +559,12 @@ async def require_api_key(
         assert jwt_subject is not None
         limit = await _directory.tenant_limit(jwt_subject)
         await _consume(f"user:{jwt_subject}", limit)
+        normalized_surface = (x_cointrac_surface or "").strip().lower()
+        effective_surface = "playground" if normalized_surface == "playground" else "rest"
         context = AuthContext(
-            key_id=key_record.key_id if key_record is not None else None,
+            key_id=key_record.persisted_key_id if key_record is not None else None,
             byok=byok,
-            surface="rest",
+            surface=effective_surface,
             user_id=jwt_subject,
             scoped=True,
             rate_limit_per_min=limit,

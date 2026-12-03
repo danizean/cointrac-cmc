@@ -200,14 +200,15 @@ def summarize_calls(records: list[CallRecord], now: datetime) -> CallSummary:
     elif "LIVE" in modes:
         data_mode = "LIVE"
         limitations.append(
-            "Mixed data sources: some upstream endpoints were served from cache "
-            "while others were fetched live; inspect source_timestamps per endpoint."
+            "Mixed data sources: live CoinMarketCap fetches ran alongside cached endpoint "
+            "snapshots (envelope data_mode=LIVE because live network calls executed); "
+            "inspect source_timestamps and data_source_endpoints per endpoint."
         )
     else:
         data_mode = "CACHED"
         limitations.append(
-            "Mixed data sources: some upstream endpoints were served from cache "
-            "while others were fetched live; inspect source_timestamps per endpoint."
+            "Mixed data sources: cached and fallback endpoint snapshots were combined; "
+            "inspect source_timestamps and data_source_endpoints per endpoint."
         )
     freshness = "FRESH"
     if any(meta.freshness == "STALE" for meta in metas):

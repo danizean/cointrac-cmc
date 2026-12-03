@@ -177,8 +177,8 @@ async def _tracked(name: str, awaitable: Awaitable[EvidenceEnvelope]) -> dict[st
             if callable(close):
                 close()
             raise ToolError(
-                f"Rate limit exceeded for tool '{name}'. Retry after {retry_after} seconds. "
-                f"retry_after_seconds={retry_after} suggested_tool=get_capabilities"
+                f"Rate limit exceeded for tool '{name}'. Retry after {retry_after} seconds "
+                f"(all tools share the account rate limit). retry_after_seconds={retry_after}"
             )
     started = time.perf_counter()
     status_code = 200
@@ -604,6 +604,15 @@ async def analyze_asset(
             max_length=10,
         ),
     ] = "USD",
+    include_dex: Annotated[
+        bool,
+        Field(
+            description=(
+                "Whether to call optional CoinMarketCap DEX security, pool, and holder endpoints "
+                "(set false to minimize credit usage when only CEX spot/risk metrics are needed)."
+            ),
+        ),
+    ] = True,
 ) -> EvidenceEnvelope[AnalyzeAssetData]:
     """Single-asset profile."""
     params = _build_input(
@@ -611,6 +620,7 @@ async def analyze_asset(
         "analyze_asset",
         symbol=symbol,
         quote_currency=quote_currency,
+        include_dex=include_dex,
     )
     return await _tracked(  # type: ignore[return-value]
         "analyze_asset", workflows.analyze_asset(params, deps=_deps)
@@ -982,7 +992,7 @@ async def market_overview_resource() -> str:
 
 @mcp.resource("cointrac://market/trending", mime_type="application/json")
 async def market_trending_resource() -> str:
-    params = ScanMoversInput(limit=10, max_24h_gain_pct=25)
+    params = ScanMoversInput(limit=10, max_24h_gain_pct=25, exclude_chase_profiles=True)
     payload = await _tracked("scan_market_movers", workflows.scan_market_movers(params, deps=_deps))
     return json.dumps(payload)
 

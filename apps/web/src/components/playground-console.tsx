@@ -380,6 +380,7 @@ export function PlaygroundConsole({
     scrollToOutputOnMobile();
     const res = await runIntelligenceTool(tool, params, {
       byok: byokKey || undefined,
+      surface: "playground",
     });
     if (!mountedRef.current || activeReqSeqRef.current !== reqSeq) return;
     setRunning(false);
@@ -470,9 +471,11 @@ export function PlaygroundConsole({
     const [first, second] = await Promise.all([
       runIntelligenceTool(preset.primaryTool, params, {
         byok: byokKey || undefined,
+        surface: "playground",
       }),
       runIntelligenceTool(preset.pairedTool, params, {
         byok: byokKey || undefined,
+        surface: "playground",
       }),
     ]);
     if (!mountedRef.current || activeReqSeqRef.current !== reqSeq) return;
@@ -1600,8 +1603,8 @@ export function PlaygroundConsole({
                       </p>
                       <p className="mt-0.5 text-xs leading-relaxed text-foreground">
                         {locale === "id"
-                          ? "Ini adalah bentuk struktur respons asli EvidenceEnvelope[T] (lengkap dengan grafik, nilai null jujur, dan provenance audit). Klik Run untuk mengambil data real-time."
-                          : "Previewing the real EvidenceEnvelope[T] structure (interactive charts, honest null-safety, and audit provenance). Click Run to query live market ticks."}
+                          ? "Ini adalah bentuk struktur respons asli EvidenceEnvelope[T] (lengkap dengan grafik, nilai null jujur, dan provenance audit). Klik Run untuk mengambil snapshot pasar terbaru (live atau sesuai cache TTL)."
+                          : "Previewing the real EvidenceEnvelope[T] structure (interactive charts, honest null-safety, and audit provenance). Click Run to query fresh market snapshots (live or TTL-cached)."}
                       </p>
                     </div>
                   </div>

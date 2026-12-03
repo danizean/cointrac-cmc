@@ -164,6 +164,42 @@ class SupabaseUsageReader:
         except Exception:
             return "free"
 
+    async def read_active_data_mode(self, owner_id: str) -> str | None:
+        from app.core.db import supabase_client
+
+        def read() -> str | None:
+            response = (
+                supabase_client()
+                .table("evidence_records")
+                .select("data_mode,methodology,credit_cost,limitations")
+                .eq("user_id", owner_id)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute()
+            )
+            rows = response.data or []
+            if not rows:
+                return None
+            row = rows[0]
+            methodology = row.get("methodology")
+            limitations = row.get("limitations")
+            actual_mode = (
+                methodology.get("actual_data_mode") if isinstance(methodology, dict) else None
+            )
+            if actual_mode == "UNAVAILABLE" or (
+                row.get("credit_cost") == 0
+                and isinstance(limitations, list)
+                and "No CoinMarketCap payload was available." in limitations
+            ):
+                return "UNAVAILABLE"
+            raw_mode = row.get("data_mode")
+            return str(raw_mode) if raw_mode else None
+
+        try:
+            return await asyncio.to_thread(read)
+        except Exception:
+            return None
+
 
 _usage_reader: UsageReader = SupabaseUsageReader()
 
@@ -203,6 +239,13 @@ async def summary(auth: AuthContext = Depends(require_api_key)) -> dict[str, obj
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Telemetry store is unavailable") from exc
     payload = _summarize_rows(rows)
+    mode_fn = getattr(_usage_reader, "read_active_data_mode", None)
+    if callable(mode_fn):
+        active_mode = await mode_fn(owner_id)
+        if active_mode is not None:
+            payload["active_data_mode"] = active_mode
+    if len(_cached_summary) > 200:
+        _cached_summary.clear()
     _cached_summary[auth.user_id] = (now + _CACHE_TTL_SECONDS, payload)
     return payload
 

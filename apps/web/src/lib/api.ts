@@ -17,6 +17,7 @@ interface RequestOptions {
   method?: "GET" | "POST";
   body?: unknown;
   byok?: string;
+  surface?: "playground";
   signal?: AbortSignal;
 }
 
@@ -54,6 +55,9 @@ async function requestProxy<T>(
   const trimmedByok = options.byok?.trim();
   if (trimmedByok) {
     headers["x-cmc-api-key"] = trimmedByok;
+  }
+  if (options.surface === "playground") {
+    headers["x-cointrac-surface"] = "playground";
   }
 
   try {
@@ -191,13 +195,14 @@ export function buildToolRequest(
 export async function runIntelligenceTool(
   tool: ToolName,
   params: Record<string, unknown>,
-  options?: { byok?: string; signal?: AbortSignal },
+  options?: { byok?: string; surface?: "playground"; signal?: AbortSignal },
 ): Promise<ApiResult<EvidenceEnvelope>> {
   const req = buildToolRequest(tool, params);
   return requestProxy<EvidenceEnvelope>(req.path, {
     method: req.method,
     body: req.body,
     byok: options?.byok,
+    surface: options?.surface,
     signal: options?.signal,
   });
 }

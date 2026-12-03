@@ -133,9 +133,18 @@ async def asset(
         examples=["SOL"],
     ),
     quote_currency: str = Depends(_quote_param),
+    include_dex: bool = Query(
+        default=True,
+        description="Include optional CoinMarketCap DEX security, top pool, and holder lookups.",
+    ),
     auth: AuthContext = Depends(require_api_key),
 ) -> EvidenceEnvelope[AnalyzeAssetData]:
-    params = _build_validated(AnalyzeAssetInput, symbol=symbol, quote_currency=quote_currency)
+    params = _build_validated(
+        AnalyzeAssetInput,
+        symbol=symbol,
+        quote_currency=quote_currency,
+        include_dex=include_dex,
+    )
     return await _call(
         "analyze_asset",
         auth,

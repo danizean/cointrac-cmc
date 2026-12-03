@@ -70,16 +70,73 @@ def _text(value: object) -> str | None:
     return None
 
 
-def contracts_from_info(payload: dict[str, object], cmc_id: int) -> tuple[DexContract, ...]:
-    """Read `contract_address` rows from `/v2/cryptocurrency/info` for one id."""
-    target: dict[str, object] | None = None
+def is_native_placeholder_contract(address: str | None) -> bool:
+    """Return True for native L1 sentinel addresses (0xeeee... / 0x0000...)."""
+    cleaned = _text(address)
+    if cleaned is None:
+        return True
+    lowered = cleaned.lower()
+    if lowered in {"native", "eth", "btc", "sol"}:
+        return True
+    if lowered.startswith("0x") and len(lowered) >= 10:
+        body = lowered[2:]
+        if set(body) <= {"e"} or set(body) <= {"0"}:
+            return True
+    return False
+
+
+_NATIVE_SOL_MINT = "So11111111111111111111111111111111111111111"
+_WRAPPED_SOL_MINT = "So11111111111111111111111111111111111111112"
+
+
+def select_primary_dex_contract(
+    contracts: tuple[DexContract, ...] | list[DexContract],
+) -> DexContract | None:
+    """Pick the first contract that is not a native L1 placeholder address."""
+    for contract in contracts:
+        if not is_native_placeholder_contract(contract.address):
+            return contract
+    return None
+
+
+def canonical_dex_contract(contract: DexContract) -> DexContract:
+    """Map native SOL system address to Wrapped SOL for Solana DEX pool/security APIs."""
+    if contract.platform_name.strip().lower() == "solana" and contract.address == _NATIVE_SOL_MINT:
+        return DexContract(
+            platform_name=contract.platform_name,
+            address=_WRAPPED_SOL_MINT,
+            platform_id=contract.platform_id,
+        )
+    return contract
+
+
+def _info_target(payload: dict[str, object], cmc_id: int) -> dict[str, object] | None:
     data = payload.get("data")
     if isinstance(data, dict):
         keyed = data.get(str(cmc_id))
         if isinstance(keyed, dict):
-            target = keyed
-        elif _int_id(data.get("id")) == cmc_id:
-            target = data
+            return keyed
+        if _int_id(data.get("id")) == cmc_id:
+            return data
+    return None
+
+
+def info_native_platform_address(
+    payload: dict[str, object], cmc_id: int
+) -> tuple[str | None, str | None]:
+    """Read `(category, platform.token_address)` from `/v2/cryptocurrency/info`."""
+    target = _info_target(payload, cmc_id)
+    if target is None:
+        return None, None
+    category = _text(target.get("category"))
+    platform = target.get("platform")
+    token_address = _text(platform.get("token_address")) if isinstance(platform, dict) else None
+    return (category.lower() if category else None), token_address
+
+
+def contracts_from_info(payload: dict[str, object], cmc_id: int) -> tuple[DexContract, ...]:
+    """Read `contract_address` rows from `/v2/cryptocurrency/info` for one id."""
+    target = _info_target(payload, cmc_id)
     if target is None:
         return ()
     raw = target.get("contract_address")

@@ -63,12 +63,17 @@ from app.quant.dex_profile import (
     PLATFORM_LIST,
     POOLS,
     SECURITY,
+    DexContract,
     bind_platforms,
+    canonical_dex_contract,
     contracts_from_info,
+    info_native_platform_address,
+    is_native_placeholder_contract,
     parse_security,
     parse_top_pool,
     platform_index,
     security_block_reason,
+    select_primary_dex_contract,
 )
 from app.quant.dex_profile import (
     _number as _dex_number,
@@ -696,6 +701,17 @@ class Collector:
                 recorder = getattr(self.capabilities, "record_outcome", None)
                 if callable(recorder):
                     recorder(endpoint, allowed=False, credential=self.override)
+            if exc.category != "tier_restricted" and not (
+                exc.http_status is None and exc.reason == "plan"
+            ):
+                self.records.append(
+                    CallRecord(
+                        endpoint,
+                        error=f"{endpoint}: {exc.reason}",
+                        error_category=exc.category,
+                        network_dispatched=True,
+                    )
+                )
             return None, (
                 f"{endpoint} {context_label} unavailable ({exc.reason}); optional fields left null."
             )
@@ -1594,12 +1610,34 @@ async def compare_assets(
                 collector,
                 OHLCV,
                 available=any_ohlcv_available,
-                unavailable_availability="UNAVAILABLE_TIER",
-                reason_code="CMC_OHLCV_TIER_RESTRICTED",
+                unavailable_availability="INVALID_SYMBOL"
+                if unresolved_syms and not comparisons
+                else "UNAVAILABLE_TIER",
+                reason_code=(
+                    "SYMBOL_NOT_FOUND"
+                    if unresolved_syms and not comparisons
+                    else "CMC_OHLCV_TIER_RESTRICTED"
+                ),
             ),
         },
         warnings=warnings,
     )
+
+
+def _is_native_coin_placeholder(
+    info: dict[str, object],
+    cmc_id: int,
+    contracts: tuple[DexContract, ...],
+) -> bool:
+    """True when CMC info identifies a native L1 coin via a placeholder address."""
+    native_cat, native_addr = info_native_platform_address(info, cmc_id)
+    if (
+        native_cat == "coin"
+        and native_addr is not None
+        and is_native_placeholder_contract(native_addr)
+    ):
+        return True
+    return bool(contracts and is_native_placeholder_contract(contracts[0].address))
 
 
 async def _load_dex_profile(
@@ -1615,14 +1653,61 @@ async def _load_dex_profile(
     contracts = contracts_from_info(info, cmc_id)
     if not contracts:
         return None, []
-    primary = contracts[0]
-    want_kline = want_candles and quote_currency.strip().upper() == "USD"
-    platform_task = collector.get_optional(
+    if _is_native_coin_placeholder(info, cmc_id, contracts):
+        notes.append(
+            "DEX security, pool, and k-line lookups were skipped for native placeholder "
+            "contract(s)."
+        )
+        return (
+            DexProfileData(
+                contracts=[
+                    DexContractData(
+                        platform_name=item.platform_name,
+                        address=item.address,
+                        platform_id=item.platform_id,
+                    )
+                    for item in contracts
+                ],
+            ),
+            [],
+        )
+    primary = select_primary_dex_contract(contracts)
+    if primary is None:
+        notes.append(
+            "DEX security, pool, and k-line lookups were skipped because no non-placeholder "
+            "contract address was available."
+        )
+        return (
+            DexProfileData(
+                contracts=[
+                    DexContractData(
+                        platform_name=item.platform_name,
+                        address=item.address,
+                        platform_id=item.platform_id,
+                    )
+                    for item in contracts
+                ],
+            ),
+            [],
+        )
+    platforms, platform_note = await collector.get_optional(
         PLATFORM_LIST,
         {},
         ttl_seconds=86400,
         context_label="DEX platform list",
     )
+    if platforms:
+        contracts = bind_platforms(contracts, platform_index(platforms))
+        primary = select_primary_dex_contract(contracts) or primary
+    canonical_primary = canonical_dex_contract(primary)
+    if canonical_primary.address != primary.address:
+        notes.append(
+            f"DEX security and pool lookups used Wrapped {canonical_primary.platform_name} "
+            f"({canonical_primary.address}) as the canonical on-chain proxy for "
+            f"{primary.address}."
+        )
+    primary = canonical_primary
+    want_kline = want_candles and quote_currency.strip().upper() == "USD"
     security_task = collector.get_optional(
         SECURITY,
         {"platformName": primary.platform_name, "address": primary.address},
@@ -1631,7 +1716,7 @@ async def _load_dex_profile(
     )
     pools_task = collector.get_optional(
         POOLS,
-        {"platform": primary.platform_name, "address": primary.address, "size": 5},
+        {"platform": primary.platform_name, "address": primary.address, "size": 50},
         ttl_seconds=900,
         context_label="DEX pools",
     )
@@ -1652,23 +1737,19 @@ async def _load_dex_profile(
         else None
     )
     if kline_task is None:
-        (platforms, platform_note), (security_payload, security_note), (
-            pools_payload,
-            pools_note,
-        ) = await asyncio.gather(platform_task, security_task, pools_task)
+        (security_payload, security_note), (pools_payload, pools_note) = await asyncio.gather(
+            security_task, pools_task
+        )
         kline_payload, kline_note = None, None
     else:
-        (platforms, platform_note), (security_payload, security_note), (
-            pools_payload,
-            pools_note,
-        ), (kline_payload, kline_note) = await asyncio.gather(
-            platform_task, security_task, pools_task, kline_task
-        )
+        (
+            (security_payload, security_note),
+            (pools_payload, pools_note),
+            (kline_payload, kline_note),
+        ) = await asyncio.gather(security_task, pools_task, kline_task)
     for note in (platform_note, security_note, pools_note, kline_note):
         if note:
             notes.append(note)
-    if platforms:
-        contracts = bind_platforms(contracts, platform_index(platforms))
     security = parse_security(security_payload) if security_payload else None
     pool = parse_top_pool(pools_payload) if pools_payload else None
     block = security_block_reason(security)
@@ -1767,7 +1848,12 @@ async def analyze_asset(
                 for row in performance_rows(performance, params.quote_currency)
             ]
         contracts = contracts_from_info(info or {}, resolved_id)
-        contract = contracts[0] if contracts else None
+        selected_contract = (
+            None
+            if not contracts or _is_native_coin_placeholder(info or {}, resolved_id, contracts)
+            else select_primary_dex_contract(contracts)
+        )
+        contract = canonical_dex_contract(selected_contract) if selected_contract else None
 
         async def _airdrop() -> tuple[AirdropSignal | None, str | None]:
             payload, note = await _optional_startup_payload(
@@ -1780,6 +1866,8 @@ async def analyze_asset(
             return parse_airdrop(payload), note
 
         async def _holders() -> tuple[HolderTrendData | None, str | None]:
+            if not params.include_dex:
+                return None, None
             if not _capability_allows(bound, HOLDERS_TREND, collector.override):
                 return None, "plan"
             if contract is None or _scripted_skips(collector, HOLDERS_TREND):
@@ -1798,15 +1886,37 @@ async def analyze_asset(
             )
             return parse_holder_trend(payload), note
 
-        dex_result, airdrop_result, holder_result = await asyncio.gather(
-            _load_dex_profile(
+        async def _dex_or_skip() -> tuple[DexProfileData | None, list[tuple[datetime, float]]]:
+            if not params.include_dex:
+                notes.append(
+                    "DEX profile and holder trend lookups were skipped (include_dex=false)."
+                )
+                if contracts:
+                    return (
+                        DexProfileData(
+                            contracts=[
+                                DexContractData(
+                                    platform_name=item.platform_name,
+                                    address=item.address,
+                                    platform_id=item.platform_id,
+                                )
+                                for item in contracts
+                            ]
+                        ),
+                        [],
+                    )
+                return None, []
+            return await _load_dex_profile(
                 collector,
                 info or {},
                 resolved_id,
                 notes,
                 quote_currency=params.quote_currency,
                 want_candles=not closes,
-            ),
+            )
+
+        dex_result, airdrop_result, holder_result = await asyncio.gather(
+            _dex_or_skip(),
             _airdrop(),
             _holders(),
         )
@@ -1939,6 +2049,9 @@ async def analyze_asset(
         warnings.append(f"SYMBOL_NOT_FOUND: {params.symbol}")
     elif params.symbol in ambiguous_syms:
         warnings.append(f"AMBIGUOUS_SYMBOL_RANK_SELECTED: {params.symbol} -> cmc_id={resolved_id}")
+    for rec in collector.records:
+        if rec.error and rec.error_category not in {None, "symbol_not_found", "tier_restricted"}:
+            warnings.append(f"ENDPOINT_ERROR: {rec.endpoint} ({rec.error_category})")
     return await _envelope(
         "analyze_asset",
         status,
@@ -1968,7 +2081,10 @@ async def analyze_asset(
             "symbol_resolved": resolved_id is not None,
             "ambiguous_candidates": ambiguous_syms.get(params.symbol),
         },
-        request_parameters=params.model_dump(mode="json"),
+        request_parameters=params.model_dump(
+            mode="json",
+            exclude={"include_dex"} if params.include_dex else set(),
+        ),
         field_provenance={
             "quote": _endpoint_provenance(
                 collector,
@@ -1983,15 +2099,27 @@ async def analyze_asset(
                 collector,
                 PERFORMANCE,
                 available=bool(periods),
-                unavailable_availability="UNAVAILABLE_TIER",
-                reason_code="CMC_PERFORMANCE_TIER_RESTRICTED",
+                unavailable_availability="INVALID_SYMBOL"
+                if resolved_id is None
+                else "UNAVAILABLE_TIER",
+                reason_code=(
+                    "SYMBOL_NOT_FOUND"
+                    if resolved_id is None
+                    else "CMC_PERFORMANCE_TIER_RESTRICTED"
+                ),
             ),
             "historical_risk_365d": _endpoint_provenance(
                 collector,
                 OHLCV,
                 available=data.annualized_volatility is not None,
-                unavailable_availability="UNAVAILABLE_TIER",
-                reason_code="CMC_OHLCV_TIER_RESTRICTED",
+                unavailable_availability="INVALID_SYMBOL"
+                if resolved_id is None
+                else "UNAVAILABLE_TIER",
+                reason_code=(
+                    "SYMBOL_NOT_FOUND"
+                    if resolved_id is None
+                    else "CMC_OHLCV_TIER_RESTRICTED"
+                ),
             ),
         },
         warnings=warnings,
@@ -3345,7 +3473,7 @@ async def analyze_derivatives(
             return None
         payload, err = await collector.get_optional(
             DERIVATIVES_EXCHANGES,
-            {"limit": 10},
+            {"limit": 100},
             context_label="derivatives exchanges",
         )
         if err:
@@ -3654,15 +3782,20 @@ async def analyze_derivatives(
                 unavailable_availability="INSUFFICIENT_SAMPLE",
                 reason_code="NO_CLEAN_OI_PAIRS",
             ),
-            "funding_rate_aggregate": FieldProvenance(
-                availability="AVAILABLE" if data.funding_rate is not None else "NOT_APPLICABLE",
-                reason_code=(
-                    "OI_WEIGHTED_REPORTED_INTERVAL_NOT_NORMALIZED"
-                    if data.funding_rate is not None
-                    else "NO_INCLUDED_FUNDING_OBSERVATIONS"
-                ),
-                source="coinmarketcap",
-                endpoint=DERIVATIVES,
+            "funding_rate_aggregate": _endpoint_provenance(
+                collector,
+                DERIVATIVES,
+                available=data.funding_rate is not None,
+                unavailable_availability="NOT_APPLICABLE",
+                reason_code="NO_INCLUDED_FUNDING_OBSERVATIONS",
+            ).model_copy(
+                update={
+                    "reason_code": (
+                        "OI_WEIGHTED_REPORTED_INTERVAL_NOT_NORMALIZED"
+                        if data.funding_rate is not None
+                        else "NO_INCLUDED_FUNDING_OBSERVATIONS"
+                    )
+                }
             ),
             "asset_liquidations_24h": FieldProvenance(
                 availability="UNAVAILABLE_SOURCE",

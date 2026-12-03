@@ -124,7 +124,7 @@ const en: MarketingCopy = {
     channels: [
       { title: "Web console", body: "Test tools in the Playground, inspect saved evidence, and manage your API keys." },
       { title: "View MCP integrations", body: "Connect MCP clients via Streamable HTTP using an API key or OAuth 2.1 + PKCE." },
-      { title: "REST endpoints", body: "10 JSON endpoints with typed schemas, per-key rate limits, and saved evidence logs." },
+      { title: "REST endpoints", body: "10 JSON endpoints with typed schemas, account-wide rate limits, and saved evidence logs." },
     ],
     mcpNote: "Works with API keys (x-cointrac-key) and includes OAuth 2.1 + PKCE support.",
     previewTitle: "Available tools",
@@ -161,11 +161,11 @@ const en: MarketingCopy = {
       },
     ],
     pricingTitle: "Plans and limits",
-    pricingLede: "Every new account starts on the Free plan with 5 active API keys and 60 requests per minute per key. Cache hits cost 0 CoinTrac credits.",
+    pricingLede: "Every new account starts on the Free plan with up to 5 active API keys sharing 60 requests per minute per account. Cache hits cost 0 CoinTrac credits.",
     plans: [
       {
         title: "Free Account",
-        body: "Includes 5 active API keys, 60 requests/min per key, access to all 10 intelligence REST tools, Hidden Gem Discovery, 14 MCP tools, and saved evidence history.",
+        body: "Includes up to 5 active API keys sharing 60 requests/min per account, access to all 10 intelligence REST tools, Hidden Gem Discovery, 14 MCP tools, and saved evidence history.",
       },
       {
         title: "MCP Access",
@@ -397,7 +397,7 @@ const id: MarketingCopy = {
     channels: [
       { title: "Konsol web", body: "Coba tool di Playground, lihat riwayat bukti, dan kelola API key akun Anda." },
       { title: "Lihat integrasi MCP", body: "Hubungkan klien MCP lewat Streamable HTTP menggunakan API key atau OAuth 2.1 + PKCE." },
-      { title: "Endpoint REST", body: "10 endpoint JSON dengan skema rapi, batas request per key, dan log bukti otomatis." },
+      { title: "Endpoint REST", body: "10 endpoint JSON dengan skema rapi, batas request per akun, dan log bukti otomatis." },
     ],
     mcpNote: "Mendukung API key (x-cointrac-key) serta OAuth 2.1 + PKCE.",
     previewTitle: "Tool yang tersedia",
@@ -434,11 +434,11 @@ const id: MarketingCopy = {
       },
     ],
     pricingTitle: "Paket dan batasan",
-    pricingLede: "Setiap akun baru langsung mendapat paket Gratis dengan maksimal 5 API key aktif dan 60 request/menit per key. Cache hit memakai 0 kredit CoinTrac.",
+    pricingLede: "Setiap akun baru langsung mendapat paket Gratis dengan maksimal 5 API key aktif yang berbagi kuota 60 request/menit per akun. Cache hit memakai 0 kredit CoinTrac.",
     plans: [
       {
         title: "Akun Gratis",
-        body: "Sudah termasuk 5 API key aktif, 60 request/menit per key, akses ke 10 tool REST, Hidden Gem Discovery, 14 tool MCP, serta riwayat bukti.",
+        body: "Sudah termasuk hingga 5 API key aktif dengan kuota bersama 60 request/menit per akun, akses ke 10 tool REST, Hidden Gem Discovery, 14 tool MCP, serta riwayat bukti.",
       },
       {
         title: "Akses MCP",

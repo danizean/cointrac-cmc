@@ -120,6 +120,8 @@ async def get_mcp_status(
         auth_methods=[
             "Authorization: Bearer <key>",
             "x-cointrac-key: <key>",
+            "OAuth 2.1 + PKCE (Bearer access token)",
+            "/mcp/u/<token>",
         ],
         key_prefixes_supported=["ct_live_"],
         tool_timeout_seconds=settings.mcp_tool_timeout_seconds,

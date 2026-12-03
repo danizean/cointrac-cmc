@@ -246,7 +246,10 @@ export interface McpToolCatalogEntry {
   name: string;
   label: string;
   category: "intelligence" | "hidden-gems" | "platform";
+  method: "GET" | "POST";
+  restPath: string;
   summary: string;
+  routingNote: string;
   creditNote: string;
   playgroundTool?: ToolName;
 }
@@ -256,32 +259,48 @@ export const MCP_ADDITIONAL_TOOLS: McpToolCatalogEntry[] = [
     name: "get_capabilities",
     label: "Platform Capabilities",
     category: "platform",
+    method: "GET",
+    restPath: "/v1/capabilities",
     summary:
       "Inspect current plan tier, credit budget percentage, and which tools run in FULL or FALLBACK mode.",
+    routingNote:
+      "Calls zero CMC credits and shows live FULL vs FALLBACK tool availability.",
     creditNote: "0 CMC credits · no key setup required",
   },
   {
     name: "list_hidden_gem_candidates",
     label: "List Hidden Gem Candidates",
     category: "hidden-gems",
+    method: "GET",
+    restPath: "/v1/hidden-gems/candidates",
     summary:
       "Read persisted Hidden Gem candidates scoped to your account, filtered by track, horizon, or score.",
+    routingNote:
+      "Scoped to the verified account owner. Reads persisted v1.3.1 candidates without running a new CMC scan.",
     creditNote: "0 CMC credits · scoped account read",
   },
   {
     name: "get_hidden_gem_detail",
     label: "Hidden Gem Candidate Detail",
     category: "hidden-gems",
+    method: "GET",
+    restPath: "/v1/hidden-gems/candidates/{candidate_id}",
     summary:
       "Inspect component pillar breakdown, effective weights, penalties, metric evidence, and outcome checkpoints.",
+    routingNote:
+      "Scoped to the verified account owner. Surfaces pillar weights, penalties, negative evidence, and checkpoints.",
     creditNote: "0 CMC credits · scoped account read",
   },
   {
     name: "get_hidden_gem_quality_stats",
     label: "Hidden Gem Quality Stats",
     category: "hidden-gems",
+    method: "GET",
+    restPath: "/v1/hidden-gems/quality-stats",
     summary:
       "Evaluate historical outcome quality (positive_7d_rate, avg_rel_btc_7d, mean_mae_30d) by score version and track.",
+    routingNote:
+      "Scoped to the verified account owner. Aggregates observed T+1/3/7/14/30d checkpoints rather than simulated alpha.",
     creditNote: "0 CMC credits · historical telemetry",
   },
 ];
@@ -291,7 +310,10 @@ export function allMcpTools(): McpToolCatalogEntry[] {
     name: tool.name,
     label: tool.label,
     category: "intelligence",
+    method: tool.method,
+    restPath: tool.restPath,
     summary: tool.summary,
+    routingNote: tool.routingNote,
     creditNote: "EvidenceEnvelope[T] · typed outputSchema",
     playgroundTool: tool.name,
   }));

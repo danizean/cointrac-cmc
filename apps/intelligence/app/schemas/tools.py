@@ -351,6 +351,7 @@ class CompareAssetsData(StrictModel):
 class AnalyzeAssetInput(StrictModel):
     symbol: str
     quote_currency: str = "USD"
+    include_dex: bool = True
 
     @field_validator("symbol")
     @classmethod

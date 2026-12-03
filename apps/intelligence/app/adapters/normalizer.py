@@ -5,7 +5,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-_SYMBOL = re.compile(r"^[A-Z0-9]{1,20}$")
+# Allow Unicode alphanumeric tickers matching SYMBOL_PATH_PATTERN without punctuation.
+_SYMBOL = re.compile(r"^[^\W_]{1,20}$")
 
 
 @dataclass(frozen=True)
@@ -1706,12 +1707,13 @@ def parse_derivatives_exchanges(
 
     venues.sort(
         key=lambda row: (
-            -(row["volume_24h"] if isinstance(row["volume_24h"], float) else -1.0),
+            0 if isinstance(row["rank"], int) else 1,
             row["rank"] if isinstance(row["rank"], int) else 10**9,
+            -(row["exchange_score"] if isinstance(row["exchange_score"], float) else -1.0),
+            -(row["volume_24h"] if isinstance(row["volume_24h"], float) else -1.0),
         )
     )
     selected = venues[:10]
-    selected.sort(key=lambda row: row["rank"] if isinstance(row["rank"], int) else 10**9)
     sample_oi = [
         row["open_interest"] for row in selected if isinstance(row["open_interest"], float)
     ]
@@ -1722,14 +1724,15 @@ def parse_derivatives_exchanges(
     notes: list[str] = [
         "derivatives_venues summarizes market-wide derivatives exchanges from "
         "/v5/exchange/derivatives/list and is not asset-specific.",
-        "The returned venues are the 10 highest reported 24h volumes, shown in "
-        "exchange-rank order. total_open_interest and total_volume_24h sum only "
-        "that sample and can disagree with one asset's market-pair open interest.",
+        "The returned venues are the top 10 exchanges ordered by CoinMarketCap exchange "
+        "rank (breaking ties by exchange score and reported 24h volume). "
+        "total_open_interest and total_volume_24h sum only that sample and can disagree "
+        "with one asset's market-pair open interest.",
     ]
     if len(venues) > len(selected):
         notes.append(
             f"Showing {len(selected)} of {len(venues)} parsed derivatives exchanges, "
-            "chosen by reported 24h volume."
+            "chosen by CMC exchange rank."
         )
     if total_reported is not None and len(selected) < total_reported:
         notes.append(

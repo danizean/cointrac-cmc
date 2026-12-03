@@ -47,6 +47,8 @@ async def list_evidence(
     if cached is not None and cached[0] > now:
         return {"records": cached[1]}
     rows = await _rows(owner_id=auth.user_id, limit=limit, include_excerpt=False)
+    if len(_list_cache) > 200:
+        _list_cache.clear()
     _list_cache[cache_key] = (now + _LIST_TTL_SECONDS, rows)
     return {"records": rows}
 

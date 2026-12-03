@@ -61,6 +61,17 @@ _FORBIDDEN_QUERY_CREDENTIAL_PARAMS = frozenset(
     {"api_key", "apikey", "key", "token", "access_token", "x-cointrac-key", "x-tradeguard-key"}
 )
 
+
+def _has_forbidden_query_credential(scope: Scope) -> bool:
+    """Return True if a request URL carries API-key credentials in query parameters."""
+    raw_qs = (scope.get("query_string") or b"").decode("latin1")
+    if not raw_qs:
+        return False
+    return any(
+        param_name.lower() in _FORBIDDEN_QUERY_CREDENTIAL_PARAMS
+        for param_name, _ in parse_qsl(raw_qs, keep_blank_values=True)
+    )
+
 OPENAPI_TAGS = [
     {
         "name": "Intelligence",
@@ -104,7 +115,7 @@ OPENAPI_DESCRIPTION = (
     "`x-cointrac-key`, or use a verified Supabase JWT.\n"
     "- **Optional BYOK:** Supply your own CoinMarketCap Pro key in `CoinMarketCapBYOK` "
     "(`x-cmc-api-key`) strictly in memory.\n"
-    "- **MCP Endpoint:** Streamable HTTP mounted at `/mcp` (15 Tools, 6 Resources [3 static + "
+    "- **MCP Endpoint:** Streamable HTTP mounted at `/mcp` (14 Tools, 6 Resources [3 static + "
     "3 URI templates], 3 Prompts). "
     "A per-user token may also be sent as `/mcp/u/<token>` and is hashed like an API key."
 )
@@ -268,17 +279,14 @@ class MCPAuthMiddleware:
             return
 
         # Explicitly reject credentials passed in URL query strings (prevents proxy log leaks)
-        raw_qs = (scope.get("query_string") or b"").decode("latin1")
-        if raw_qs:
-            for param_name, _ in parse_qsl(raw_qs, keep_blank_values=True):
-                if param_name.lower() in _FORBIDDEN_QUERY_CREDENTIAL_PARAMS:
-                    await _send_json_error(
-                        send,
-                        400,
-                        "API keys must be sent in Authorization or x-cointrac-key headers, "
-                        "not in URL query parameters.",
-                    )
-                    return
+        if _has_forbidden_query_credential(scope):
+            await _send_json_error(
+                send,
+                400,
+                "API keys must be sent in Authorization or x-cointrac-key headers, "
+                "not in URL query parameters.",
+            )
+            return
 
         if not get_settings().mcp_require_api_key:
             await self.inner(scope, receive, send)
@@ -381,6 +389,13 @@ class MCPAuthMiddleware:
                     if h_name.decode("latin1").lower() == "mcp-session-id":
                         issued_sid = h_val.decode("latin1").strip()
                         if issued_sid:
+                            max_tracked = max(1000, get_settings().mcp_max_sessions * 2)
+                            if (
+                                issued_sid not in self._session_owners
+                                and len(self._session_owners) >= max_tracked
+                            ):
+                                oldest = next(iter(self._session_owners))
+                                self._session_owners.pop(oldest, None)
                             self._session_owners[issued_sid] = owner
                 if method == "DELETE" and incoming_session_id:
                     self._session_owners.pop(incoming_session_id, None)
@@ -509,6 +524,20 @@ def create_app() -> FastAPI:
         async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
             if scope.get("type") != "http":
                 await self.inner(scope, receive, send)
+                return
+            path = str(scope.get("path") or "")
+            raw_headers = scope.get("headers") or []
+            has_auth_hdr = any(
+                name.decode("latin1").lower() in {"authorization", "x-cointrac-key"} and value
+                for name, value in raw_headers
+            )
+            if path.startswith("/v1/") and has_auth_hdr and _has_forbidden_query_credential(scope):
+                await _send_json_error(
+                    send,
+                    400,
+                    "API keys must be sent in Authorization or x-cointrac-key headers, "
+                    "not in URL query parameters.",
+                )
                 return
             from app.api.deps import current_rate_headers
 

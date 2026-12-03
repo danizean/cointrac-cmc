@@ -123,6 +123,10 @@ export async function handleIntelligenceProxy(
     if (idempotencyKey && idempotencyKey.length <= 128) {
       headers.set("idempotency-key", idempotencyKey);
     }
+    const surface = request.headers.get("x-cointrac-surface")?.trim().toLowerCase();
+    if (surface === "playground") {
+      headers.set("x-cointrac-surface", "playground");
+    }
   }
 
   const isAiRoute = path[0] === "v1" && path[1] === "ai";

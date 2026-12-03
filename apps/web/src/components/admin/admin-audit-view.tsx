@@ -138,7 +138,7 @@ export function AdminAuditView() {
 
   const title = isId ? "Log Audit & Telemetri" : "Audit & Telemetry Logs";
   const description = isId
-    ? "Inspeksi real-time lalu lintas Remote MCP / Custom GPT OAuth, REST API, serta eksekusi CoinTrac AI (100 terbaru per stream)."
+    ? "Inspeksi langsung lalu lintas Remote MCP / Custom GPT OAuth, REST API, serta eksekusi CoinTrac AI (100 terbaru per stream)."
     : "Live inspector for the latest 100 Remote MCP / Custom GPT OAuth, REST API, and CoinTrac AI executions.";
 
   if ((loading && !data) || (error && !data)) {

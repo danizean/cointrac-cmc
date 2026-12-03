@@ -1132,7 +1132,9 @@ class SupabaseHiddenGemStore:
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, object]]:
-        def read() -> list[dict[str, object]]:
+        """Fetch candidates from Supabase across PostgREST pages before semantic sorting."""
+
+        def _build_query() -> Any:
             q = (
                 self._db()
                 .table("hg_candidate_results")
@@ -1157,8 +1159,25 @@ class SupabaseHiddenGemStore:
                 q = q.eq("scan_run_id", run_id)
             if min_score is not None:
                 q = q.gte("adjusted_score", min_score)
-            resp = q.limit(max(1000, offset + limit)).execute()
-            rows = [self._flatten_candidate(dict(r)) for r in (resp.data or [])]
+            return q.order("id", desc=False)
+
+        def read() -> list[dict[str, object]]:
+            # PostgREST defaults to 1,000 rows per response and candidate_list_sort_key
+            # sorts by semantic eligibility precedence + score, so paginate in 1,000-row
+            # chunks before Python sorting/deduplication (fixes REG-01 silent truncation).
+            page_size = 1000
+            max_fetch = max(20_000 if run_id else 10_000, offset + limit)
+            raw_rows: list[dict[str, object]] = []
+            cursor = 0
+            while cursor < max_fetch:
+                end = min(cursor + page_size - 1, max_fetch - 1)
+                resp = _build_query().range(cursor, end).execute()
+                chunk = [dict(r) for r in (resp.data or [])]
+                raw_rows.extend(chunk)
+                if len(chunk) < page_size:
+                    break
+                cursor += page_size
+            rows = [self._flatten_candidate(r) for r in raw_rows]
             rows.sort(key=candidate_list_sort_key)
             return rows[offset : offset + limit]
 

@@ -63,10 +63,10 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
           "Full access to the deterministic intelligence engine and remote MCP server for personal apps, Claude, ChatGPT, and Gemini.",
         features: [
           "Up to 5 active API keys per account",
-          "60 requests / minute per active key",
+          "60 requests / minute per account (shared across active keys)",
           "10 core intelligence REST endpoints + Hidden Gem Discovery + /v1/capabilities",
           "14 MCP tools, 6 resources (3 static + 3 templates), 3 prompts",
-          "Hidden Gem V1.2 scoring (Momentum, Tradeability, Risk + Decision Bands)",
+          "Hidden Gem v1.3.1 scoring (Momentum, Tradeability, Risk + Decision Bands)",
           "CoinTrac AI Analyst (evidence-grounded daily allowance)",
           "0 credits billed on CoinTrac response cache hits",
         ],
@@ -99,7 +99,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       {
         label: "API Key Ceiling",
         value: "5 keys · 60 req/m",
-        detail: "Each verified account can mint up to 5 active keys with scoped revocation and per-key rate limiting.",
+        detail: "Each verified account can mint up to 5 active keys with scoped revocation and a shared account rate limit.",
       },
       {
         label: "Response Cache",
@@ -165,10 +165,10 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
           "Akses penuh ke mesin intelijen deterministik dan server MCP remote untuk aplikasi pribadi, Claude, ChatGPT, maupun Gemini.",
         features: [
           "Hingga 5 API key aktif per akun",
-          "60 request / menit per kunci aktif",
-          "10 endpoint REST intelijen inti + Hidden Gem V1.2 + /v1/capabilities",
+          "60 request / menit per akun (dibagi bersama antar kunci aktif)",
+          "10 endpoint REST intelijen inti + Hidden Gem v1.3.1 + /v1/capabilities",
           "14 tool MCP, 6 resource (3 statis + 3 template), 3 prompt",
-          "Skoring Hidden Gem V1.2 (Momentum, Tradeability, Risk + Decision Band)",
+          "Skoring Hidden Gem v1.3.1 (Momentum, Tradeability, Risk + Decision Band)",
           "CoinTrac AI Analyst (kuota harian berbasis bukti)",
           "0 kredit terpakai saat mengenai cache respons CoinTrac",
         ],
@@ -201,7 +201,7 @@ export const PRICING_COPY: Record<Locale, PricingCopy> = {
       {
         label: "Batas API Key",
         value: "5 kunci · 60 req/m",
-        detail: "Setiap akun terverifikasi dapat membuat hingga 5 kunci aktif dengan pencabutan granular dan rate limit per kunci.",
+        detail: "Setiap akun terverifikasi dapat membuat hingga 5 kunci aktif dengan pencabutan granular dan kuota rate limit bersama per akun.",
       },
       {
         label: "Cache Respons",

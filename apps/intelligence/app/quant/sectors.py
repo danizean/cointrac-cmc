@@ -24,8 +24,9 @@ SECTOR_SIGNAL_RULES: dict[str, object] = {
         "excess_24h == 0 and excess_7d == 0 -> NEUTRAL",
     ],
     "absolute_fallback_rules": [
+        "median_7d <= 0 and median_24h > 0 -> NEUTRAL",
         "median_7d > 0 and median_24h > 0 and breadth >= 55 -> LEADING",
-        "median_24h > median_7d and median_24h > 0 -> GAINING_MOMENTUM",
+        "median_24h > (median_7d / 7) and median_24h > 0 -> GAINING_MOMENTUM",
         "median_7d > 0 and median_24h < 0 -> WEAKENING",
         "median_7d <= 0 and median_24h <= 0 -> LAGGING",
         "median_7d > 0 and median_24h > 0 -> NEUTRAL",
@@ -332,7 +333,7 @@ def _rotation(
         return None
     if median_7d > 0 and median_24h > 0 and breadth >= 55:
         return "LEADING"
-    if median_24h > median_7d and median_24h > 0:
+    if median_24h > (median_7d / 7.0) and median_24h > 0:
         return "GAINING_MOMENTUM"
     if median_7d > 0 and median_24h < 0:
         return "WEAKENING"

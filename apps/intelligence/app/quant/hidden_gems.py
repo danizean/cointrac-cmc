@@ -1499,6 +1499,14 @@ def build_deterministic_explanation(
         if ev_type == "RISK" and direction != "POSITIVE":
             risks.append({"risk": interp, "evidence_id": eid})
 
+    for penalty in candidate.penalties:
+        risks.append(
+            {
+                "risk": penalty.reason,
+                "evidence_id": f"penalty:{penalty.code}",
+            }
+        )
+
     for reason in candidate.rejection_reasons:
         negative.append(
             {
